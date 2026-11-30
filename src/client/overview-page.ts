@@ -35,7 +35,7 @@ export function createOverviewPage({ h, t }: ClientRuntime) {
         ]),
       ]),
       h('div', { key: 'metrics', className: 'mat-metrics' }, [
-        h('div', { key: 'balance', className: 'mat-metric' }, [
+        h('div', { key: 'balance', className: 'mat-metric mat-metric-balance' }, [
           h('div', { key: 'label', className: 'mat-metric-label' }, t('balance')),
           h('div', { key: 'value', className: 'mat-metric-value' }, formatQuota(remaining, platform)),
         ]),

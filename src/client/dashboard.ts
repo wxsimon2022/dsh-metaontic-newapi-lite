@@ -179,49 +179,51 @@ export function createDashboard(runtime: ClientRuntime) {
           ? h('div', { key: 'restoring', className: 'mat-card mat-login' }, h('p', { className: 'mat-hint' }, t('restoringLogin')))
           : data
           ? h(React.Fragment, { key: 'result' }, [
-            h('div', { key: 'bar', className: 'mat-topbar' }, [
-              h('div', { key: 'name', className: 'mat-topbar-title' }, [
-                h('h3', { key: 'title', className: 'mat-platform-name' }, data.platform.system_name || baseUrl),
-                h('div', { key: 'url', className: 'mat-subtle mat-mono' }, data.baseUrl),
+            h('div', { key: 'navigation', className: 'mat-dashboard-nav' }, [
+              h('div', { key: 'bar', className: 'mat-topbar' }, [
+                h('div', { key: 'name', className: 'mat-topbar-title' }, [
+                  h('h3', { key: 'title', className: 'mat-platform-name' }, data.platform.system_name || baseUrl),
+                  h('div', { key: 'url', className: 'mat-subtle mat-mono' }, data.baseUrl),
+                ]),
+                persisted ? h('span', { key: 'saved', className: 'mat-badge mat-badge-ok' }, t('savedLogin')) : null,
+                h('button', { key: 'refresh', type: 'button', className: 'mat-btn', disabled: pending, onClick: refresh },
+                  pending ? t('refreshing') : t('refresh')),
+                h('button', { key: 'logout', type: 'button', className: 'mat-btn', disabled: pending, onClick: logout }, t('logout')),
               ]),
-              persisted ? h('span', { key: 'saved', className: 'mat-badge mat-badge-ok' }, t('savedLogin')) : null,
-              h('button', { key: 'refresh', type: 'button', className: 'mat-btn', disabled: pending, onClick: refresh },
-                pending ? t('refreshing') : t('refresh')),
-              h('button', { key: 'logout', type: 'button', className: 'mat-btn', disabled: pending, onClick: logout }, t('logout')),
-            ]),
-            h('div', { key: 'tabs', className: 'mat-page-tabs', role: 'tablist', 'aria-label': t('title') }, [
-              h('button', {
-                key: 'overview',
-                type: 'button',
-                role: 'tab',
-                'aria-selected': view === 'overview',
-                className: `mat-page-tab${view === 'overview' ? ' mat-page-tab-active' : ''}`,
-                onClick: () => setView('overview'),
-              }, t('overviewPage')),
-              h('button', {
-                key: 'subscription',
-                type: 'button',
-                role: 'tab',
-                'aria-selected': view === 'subscription',
-                className: `mat-page-tab${view === 'subscription' ? ' mat-page-tab-active' : ''}`,
-                onClick: () => setView('subscription'),
-              }, t('subscription')),
-              h('button', {
-                key: 'models',
-                type: 'button',
-                role: 'tab',
-                'aria-selected': view === 'models',
-                className: `mat-page-tab${view === 'models' ? ' mat-page-tab-active' : ''}`,
-                onClick: () => setView('models'),
-              }, t('modelsPage')),
-              h('button', {
-                key: 'api-keys',
-                type: 'button',
-                role: 'tab',
-                'aria-selected': view === 'apiKeys',
-                className: `mat-page-tab${view === 'apiKeys' ? ' mat-page-tab-active' : ''}`,
-                onClick: () => setView('apiKeys'),
-              }, t('apiKeys')),
+              h('div', { key: 'tabs', className: 'mat-page-tabs', role: 'tablist', 'aria-label': t('title') }, [
+                h('button', {
+                  key: 'overview',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': view === 'overview',
+                  className: `mat-page-tab${view === 'overview' ? ' mat-page-tab-active' : ''}`,
+                  onClick: () => setView('overview'),
+                }, t('overviewPage')),
+                h('button', {
+                  key: 'subscription',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': view === 'subscription',
+                  className: `mat-page-tab${view === 'subscription' ? ' mat-page-tab-active' : ''}`,
+                  onClick: () => setView('subscription'),
+                }, t('subscription')),
+                h('button', {
+                  key: 'models',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': view === 'models',
+                  className: `mat-page-tab${view === 'models' ? ' mat-page-tab-active' : ''}`,
+                  onClick: () => setView('models'),
+                }, t('modelsPage')),
+                h('button', {
+                  key: 'api-keys',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': view === 'apiKeys',
+                  className: `mat-page-tab${view === 'apiKeys' ? ' mat-page-tab-active' : ''}`,
+                  onClick: () => setView('apiKeys'),
+                }, t('apiKeys')),
+              ]),
             ]),
             error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginBottom: 12 } }, error) : null,
             notice ? h('div', { key: 'notice', className: 'mat-notice', role: 'status', style: { marginBottom: 12 } }, notice) : null,
