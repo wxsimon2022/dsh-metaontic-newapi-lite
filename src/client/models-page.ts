@@ -92,8 +92,6 @@ export function createModelsPage({ React, h, t }: ClientRuntime) {
       : h('div', { key: 'list', className: 'mat-model-list' }, filtered.map(model => {
         const price = model.price !== null && model.price > 0
           ? t('modelsPrice', { price: `$${formatNumber(model.price)}` })
-          : model.ratio !== null
-          ? t('modelsRatio', { ratio: formatNumber(model.ratio) })
           : '';
         return h('article', { key: model.name, className: 'mat-model-item' }, [
           h('div', { key: 'head', className: 'mat-model-head' }, [

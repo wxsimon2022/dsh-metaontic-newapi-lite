@@ -820,7 +820,7 @@ test('shows the model plaza and filters models by search and group', async () =>
               groups: ['default'],
               endpoints: ['openai'],
               ratio: 1.5,
-              price: 0,
+              price: 0.25,
               completionRatio: 1,
             }],
           },
@@ -873,6 +873,8 @@ test('shows the model plaza and filters models by search and group', async () =>
   assert.ok(nodes.some(node => node.props?.className === 'mat-card mat-models'));
   assert.ok(nodes.some(node => node.props?.children?.[0] === 'deepseekv4pro'));
   assert.ok(nodes.some(node => node.props?.children?.[0] === 'GLM-5.3'));
+  const priceBadges = nodes.filter(node => node.props?.className === 'mat-badge mat-model-price');
+  assert.deepEqual(priceBadges.map(node => node.props.children[0]), ['modelsPrice']);
   assert.ok(nodes.some(node => node.props?.className === 'mat-model-desc' && node.props?.children?.[0] === 'DeepSeek V4 pro'));
   assert.equal(nodes.some(node => node.props?.className === 'mat-key-item'), false);
 
