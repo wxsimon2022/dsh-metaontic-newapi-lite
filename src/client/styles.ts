@@ -140,20 +140,31 @@ export const PANEL_CSS = `
   .mat-pay-line strong{font-size:13px;overflow-wrap:anywhere;text-align:right}
   .mat-pay-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:2px}
   .mat-pay-actions .mat-btn-primary{flex:1 1 180px}
-  .mat-models{margin-top:0;padding:18px}
+  .mat-models{
+    --mat-model-brand:var(--dsw-alias-brand-primary,#2563eb);
+    --mat-model-surface:var(--dsw-alias-bg-layer-1,#fff);
+    --mat-model-border:var(--dsw-alias-border-l1,#e4e8ee);
+    --mat-model-ink:var(--dsw-alias-label-primary,#1f2329);
+    margin-top:0;padding:18px;
+    background:linear-gradient(180deg,color-mix(in srgb,var(--mat-model-brand) 7%,transparent),transparent 180px),var(--dsw-alias-settings-card-fill,var(--mat-model-surface));
+  }
+  .mat-models .mat-btn{background:color-mix(in srgb,var(--mat-model-brand) 8%,var(--mat-model-surface));border-color:color-mix(in srgb,var(--mat-model-brand) 24%,var(--mat-model-border))}
+  .mat-models .mat-btn:hover:not(:disabled){background:color-mix(in srgb,var(--mat-model-brand) 15%,var(--mat-model-surface))}
+  .mat-models .mat-btn:focus-visible{outline-color:var(--mat-model-brand)}
   .mat-model-toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,200px);gap:12px;align-items:end;margin:4px 0 12px}
   .mat-model-count{margin:0 0 8px;color:var(--dsw-alias-label-secondary,#67707c);font-size:11px}
   .mat-model-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-content:start;gap:10px;max-height:min(58vh,520px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding-right:4px;scrollbar-gutter:stable}
-  .mat-model-item{display:flex;flex-direction:column;gap:8px;min-width:0;border:1px solid var(--dsw-alias-border-l1,#e4e8ee);border-radius:12px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-brand-primary,#2563eb) 2.5%,transparent),transparent 58%),var(--dsw-alias-bg-layer-1,#fff);padding:13px 14px;transition:border-color .15s ease,box-shadow .15s ease}
-  .mat-model-item:hover{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#2563eb) 22%,var(--dsw-alias-border-l1,#e4e8ee));box-shadow:0 6px 18px rgba(15,23,42,.045)}
+  .mat-model-item{display:flex;flex-direction:column;gap:8px;min-width:0;border:1px solid var(--mat-model-border);border-radius:12px;background:var(--mat-model-surface);padding:13px 14px;transition:border-color .15s ease,background-color .15s ease}
+  .mat-model-item:hover{border-color:color-mix(in srgb,var(--mat-model-brand) 32%,var(--mat-model-border));background-color:color-mix(in srgb,var(--mat-model-brand) 3%,var(--mat-model-surface))}
   .mat-model-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
   .mat-model-name{min-width:0;font-size:12.5px;font-weight:650;line-height:1.45;overflow-wrap:anywhere}
-  .mat-model-price{flex:0 0 auto;white-space:nowrap}
+  .mat-model-price{flex:0 0 auto;white-space:nowrap;background:color-mix(in srgb,var(--mat-model-brand) 15%,var(--mat-model-surface));color:color-mix(in srgb,var(--mat-model-ink) 72%,var(--mat-model-brand))}
   .mat-model-desc{display:-webkit-box;margin:0;overflow:hidden;color:var(--dsw-alias-label-secondary,#67707c);font-size:11px;line-height:1.55;white-space:pre-line;-webkit-box-orient:vertical;-webkit-line-clamp:3}
   .mat-model-tags{display:flex;flex-wrap:wrap;gap:4px}
-  .mat-model-tag{border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#2563eb) 10%,transparent);color:var(--dsw-alias-brand-primary,#2563eb);padding:3px 8px;font-size:10px;line-height:1.3}
+  .mat-model-tag{border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f1f4f8);color:var(--mat-model-ink);padding:3px 8px;font-size:10px;line-height:1.3}
   .mat-model-meta{display:grid;gap:4px}
   .mat-model-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
+  .mat-model-meta-row .mat-badge{background:transparent;box-shadow:inset 0 0 0 1px var(--mat-model-border)}
   .mat-model-meta-label{color:var(--dsw-alias-label-secondary,#67707c);font-size:10px}
   .mat-btn-sm{height:28px;padding:0 8px;font-size:11px}
   .mat-btn-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#c62828) 28%,transparent);color:var(--dsw-alias-state-error-primary,#c62828)}

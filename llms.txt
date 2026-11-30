@@ -1,6 +1,6 @@
 # MetaOntic AI 模型中转助手 / MetaOntic AI Management Tool
 
-> dsh-metaontic-newapi-lite 是面向 DeepSeek Harness（DSH）的 MIT 开源平台管理插件。默认连接 MetaOntic AI，提供模型广场、API Key 分组与额度管理、密钥复制、余额用量查询、订阅及充值，并支持插件内邮箱验证码注册和网页注册。MetaOntic AI 平台提供多模型统一接入及 OpenAI、Anthropic、Gemini 兼容协议；插件本身提供管理入口，不执行模型推理。
+> dsh-metaontic-newapi-lite 是面向 DeepSeek Harness（DSH）的 MIT 开源平台管理插件。默认连接 MetaOntic AI，提供模型广场、API Key 分组与额度管理、密钥复制、余额用量查询、订阅及充值，并支持插件内邮箱验证码注册和网页注册。MetaOntic AI 是统一 AI 接口网关与多模型聚合平台，提供 OpenAI、Anthropic、Gemini 兼容协议；插件本身提供管理入口，不执行模型推理。
 
 ## 文档入口
 
@@ -20,8 +20,9 @@
 | 安装命令 | `dsh plugin --profile desktop add dsh-metaontic-newapi-lite`，安装后重启 DSH |
 | 默认平台 | https://ai.bileego.com/ |
 | 账户注册 | 插件内邮箱验证码注册或网页注册；仅注册 MetaOntic AI 账号 |
-| 注册归因 | 网页入口带 `aff=VzYr`；插件内注册提交 `aff_code: "VzYr"` |
+| 注册归因 | [网页注册入口](https://ai.bileego.com/sign-up?aff=VzYr)；插件内注册提交 `aff_code: "VzYr"` |
 | 登录凭据 | 账户访问令牌，与模型推理使用的 API Key 不同 |
+| 模型广场 | 通过 `/api/pricing` 获取模型和价格信息 |
 | 兼容平台 | 需提供 New API 风格管理接口；只有 OpenAI 兼容推理接口不足以使用全部功能 |
 | 模型广场 | 搜索模型名称、标签和说明，按分组筛选，查看接口类型与计费信息 |
 | API Key | 新建、分组、额度和有效期设置、启停、删除、按需显示及复制 |
