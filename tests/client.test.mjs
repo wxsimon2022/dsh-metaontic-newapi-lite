@@ -206,6 +206,9 @@ test('shows the registration link only while the access token is empty', async (
   let nodes = render();
   const registerLink = nodes.find(node => node.type === 'a' && node.props.href === 'https://ai.bileego.com/sign-up?aff=VzYr');
   assert.ok(registerLink);
+  const inlineButton = nodes.find(node => node.type === 'button' && node.props.className === 'mat-btn mat-btn-register');
+  assert.equal(registerLink.props.title, 'registerOffer');
+  assert.equal(inlineButton.props.title, 'registerOffer');
   assert.equal(registerLink.props.target, '_blank');
   assert.equal(registerLink.props.rel, 'noopener noreferrer');
 

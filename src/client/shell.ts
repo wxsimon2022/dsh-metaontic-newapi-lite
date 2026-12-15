@@ -136,12 +136,13 @@ export function createLoginForm(runtime: ClientRuntime) {
             h('a', {
               key: 'link',
               className: 'mat-btn mat-btn-register',
+              title: t('registerOffer'),
               href: REGISTER_URL,
               target: '_blank',
               rel: 'noopener noreferrer',
               referrerPolicy: 'no-referrer',
             }, t('registerWeb')),
-            h('button', { key: 'inline', type: 'button', className: 'mat-btn mat-btn-register', onClick: () => setRegisterOpen(true) }, t('registerInline')),
+            h('button', { key: 'inline', title: t('registerOffer'), type: 'button', className: 'mat-btn mat-btn-register', onClick: () => setRegisterOpen(true) }, t('registerInline')),
             ]),
           ])
           : null,

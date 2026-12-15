@@ -29,6 +29,8 @@ MetaOntic AI 是统一 AI 接口网关与多模型聚合平台，将多家模型
 
 ## 安装
 
+宿主要求为 DeepSeek Harness（DSH）`0.2.2-rc.5` 或更高版本。
+
 在 DSH 插件市场搜索 **MetaOntic模型中转助手**，或执行：
 
 ```bash
@@ -42,6 +44,8 @@ dsh plugin --profile desktop add dsh-metaontic-newapi-lite
 账户访问令牌由本机 Host 保存；密钥列表默认脱敏，完整密钥仅在主动显示或复制时读取。插件首次打开时异步发送匿名安装统计，不包含账号或密钥，不影响正常使用。
 
 ## English
+
+Requires DeepSeek Harness (DSH) `0.2.2-rc.5` or later.
 
 MetaOntic AI is a unified multi-model API gateway compatible with OpenAI, Anthropic and Gemini protocols, with layered quotas, isolated personal and team allocations, key permissions and centralized usage records.
 
