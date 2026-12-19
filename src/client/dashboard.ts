@@ -1,3 +1,5 @@
+import { createActivity } from './activity.js';
+import { request } from './request.js';
 import { DEFAULT_BASE_URL, QUERY_PATH, SESSION_PATH } from './constants.js';
 import { createApiKeysPage } from './api-keys-page.js';
 import { createModelsPage } from './models-page.js';
@@ -18,6 +20,7 @@ import type {
 
 export function createDashboard(runtime: ClientRuntime) {
   const { React, h, t } = runtime;
+  const Activity = createActivity(runtime);
   const Header = createHeader(runtime);
   const LoginForm = createLoginForm(runtime);
   const OverviewPage = createOverviewPage(runtime);
@@ -33,19 +36,14 @@ export function createDashboard(runtime: ClientRuntime) {
     const [status, setStatus] = React.useState<UiStatus>('restoring');
     const [data, setData] = React.useState<DashboardData | null>(null);
     const [error, setError] = React.useState<string>('');
-    const [notice, setNotice] = React.useState<string>('');
     const [persisted, setPersisted] = React.useState<boolean>(false);
     const [view, setView] = React.useState<PanelView>('overview');
+    const [adding, setAdding] = React.useState(false);
+    const [statistics, setStatistics] = React.useState(false);
     const pending = status === 'pending';
 
     async function fetchSession(): Promise<{ response: Response; payload: SessionPayload }> {
-      const response = await fetch(SESSION_PATH, { method: 'GET', cache: 'no-store' });
-      let payload: SessionPayload;
-      try {
-        payload = await response.json() as SessionPayload;
-      } catch {
-        throw new Error(t('invalidResponse'));
-      }
+      const { response, payload } = await request<SessionPayload>(SESSION_PATH, { method: 'GET', cache: 'no-store' }, data, t);
       return { response, payload };
     }
 
@@ -56,7 +54,6 @@ export function createDashboard(runtime: ClientRuntime) {
       setData(value);
       setPersisted(value.persisted !== false);
       setError('');
-      setNotice('');
       setStatus('ready');
       return true;
     }
@@ -67,6 +64,7 @@ export function createDashboard(runtime: ClientRuntime) {
         try {
           const { response, payload } = await fetchSession();
           if (cancelled) return;
+          setStatistics(payload.data?.statistics === true);
           if (acceptSession(payload)) return;
           if (payload?.data?.baseUrl) setBaseUrl(payload.data.baseUrl);
           if (payload?.data?.savedLoginInvalid) {
@@ -85,40 +83,31 @@ export function createDashboard(runtime: ClientRuntime) {
       return () => { cancelled = true; };
     }, []);
 
-    async function query(event?: FormEventLike): Promise<void> {
+    async function query(event?: FormEventLike, switchIndex?: number): Promise<void> {
       event?.preventDefault?.();
       if (pending) return;
-      if (!token.trim()) {
+      if (switchIndex === undefined && !token.trim()) {
         setError(t('tokenRequired'));
         return;
       }
       setStatus('pending');
       setError('');
-      setNotice('');
       try {
-        const response = await fetch(QUERY_PATH, {
+        const { response, payload } = await request<QueryPayload>(QUERY_PATH, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ baseUrl, accessToken: token }),
-        });
-        let payload: QueryPayload;
-        try {
-          payload = await response.json() as QueryPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+          body: JSON.stringify(switchIndex === undefined ? { baseUrl, accessToken: token } : { switchIndex }),
+        }, data, t);
         if (!response.ok || !payload?.ok || !payload.data) {
           throw new Error(payload?.error?.message || t('requestFailed'));
         }
+        if (!payload.data.persisted) throw new Error(t('saveFailed'));
+        setAdding(false);
         setBaseUrl(payload.data.baseUrl || baseUrl);
         setData(payload.data);
-        setPersisted(payload.data.persisted === true);
-        if (payload.data.persisted) {
-          setToken('');
-          setShowToken(false);
-        } else {
-          setNotice(t('notPersisted'));
-        }
+        setPersisted(true);
+        setToken('');
+        setShowToken(false);
         setStatus('ready');
         setView('overview');
       } catch (failure) {
@@ -133,7 +122,6 @@ export function createDashboard(runtime: ClientRuntime) {
       if (token.trim()) return query(event);
       setStatus('pending');
       setError('');
-      setNotice('');
       try {
         const { response, payload } = await fetchSession();
         if (acceptSession(payload)) return;
@@ -157,15 +145,18 @@ export function createDashboard(runtime: ClientRuntime) {
       if (pending) return;
       setStatus('pending');
       try {
-        await fetch(SESSION_PATH, { method: 'DELETE', cache: 'no-store' });
+        const { response, payload } = await request<{ ok: boolean; data?: { cleared: boolean } }>(
+          SESSION_PATH, { method: 'DELETE' }, data, t);
+        if (!response.ok || !payload.ok || !payload.data?.cleared) throw new Error();
       } catch {
-        /* clearing local UI state still proceeds */
+        setStatus('ready');
+        setError(t('logoutFailed'));
+        return;
       }
       setToken('');
       setShowToken(false);
       setData(null);
       setError('');
-      setNotice('');
       setPersisted(false);
       setView('overview');
       setStatus('idle');
@@ -177,18 +168,25 @@ export function createDashboard(runtime: ClientRuntime) {
         h(Header, { key: 'header' }),
         status === 'restoring' && !data
           ? h('div', { key: 'restoring', className: 'mat-card mat-login' }, h('p', { className: 'mat-hint' }, t('restoringLogin')))
-          : data
-          ? h(React.Fragment, { key: 'result' }, [
+          : data && !adding
+          ? h(React.Fragment, { key: data.sessionId || 'result' }, [
             h('div', { key: 'navigation', className: 'mat-dashboard-nav' }, [
               h('div', { key: 'bar', className: 'mat-topbar' }, [
                 h('div', { key: 'name', className: 'mat-topbar-title' }, [
                   h('h3', { key: 'title', className: 'mat-platform-name' }, data.platform.system_name || baseUrl),
                   h('div', { key: 'url', className: 'mat-subtle mat-mono' }, data.baseUrl),
                 ]),
+                h('button', { key: 'add', className: 'mat-btn', disabled: pending, onClick: () => {
+                  setAdding(true); setError(''); setToken(''); setShowToken(false);
+                } }, t('addAccount')),
+                ...(data.accounts || []).map((item, index) => h('button', {
+                  key: 'account' + index, className: 'mat-btn', disabled: pending,
+                  onClick: () => void query(undefined, index),
+                }, t('switchTo') + (item.label || '') + ' · ' + item.baseUrl)),
                 persisted ? h('span', { key: 'saved', className: 'mat-badge mat-badge-ok' }, t('savedLogin')) : null,
                 h('button', { key: 'refresh', type: 'button', className: 'mat-btn', disabled: pending, onClick: refresh },
                   pending ? t('refreshing') : t('refresh')),
-                h('button', { key: 'logout', type: 'button', className: 'mat-btn', disabled: pending, onClick: logout }, t('logout')),
+                h('button', { key: 'logout', type: 'button', className: 'mat-btn', disabled: pending, onClick: logout }, data.accounts?.length ? t('logoutAll') : t('logout')),
               ]),
               h('div', { key: 'tabs', className: 'mat-page-tabs', role: 'tablist', 'aria-label': t('title') }, [
                 h('button', {
@@ -226,11 +224,14 @@ export function createDashboard(runtime: ClientRuntime) {
               ]),
             ]),
             error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginBottom: 12 } }, error) : null,
-            notice ? h('div', { key: 'notice', className: 'mat-notice', role: 'status', style: { marginBottom: 12 } }, notice) : null,
             view === 'overview'
               ? h('div', { key: 'overview', className: 'mat-overview-stack' }, [
                 h(OverviewPage, { key: 'overview-card', data }),
-                h(TopupPage, { key: 'topup-card', data }),
+                h(TopupPage, { key: 'topup-card', data, onBalance: (quota: number) => {
+                  setData(old => old && old.sessionId === data.sessionId
+                    ? { ...old, account: { ...old.account, quota } } : old);
+                } }),
+                h(Activity, { key: 'activity', data }),
               ])
               : view === 'models'
               ? h(ModelsPage, { key: 'models', data })
@@ -252,6 +253,23 @@ export function createDashboard(runtime: ClientRuntime) {
             error,
             onSubmit: query,
           }),
+        adding ? h('button', { key: 'back', className: 'mat-btn', disabled: pending, onClick: () => {
+          setAdding(false); setBaseUrl(data!.baseUrl); setToken(''); setShowToken(false); setError('');
+        } }, t('backAccount')) : null,
+        h('label', { key: 'stats', className: 'mat-hint' }, [
+          h('input', { key: 'toggle', type: 'checkbox', checked: statistics, disabled: pending || status === 'restoring',
+            onChange: async () => {
+              try {
+                const result = await request<{ ok: boolean }>(SESSION_PATH, {
+                  method: 'POST', body: JSON.stringify({ enabled: !statistics }),
+                  headers: { 'content-type': 'application/json' },
+                }, data, t);
+                if (!result.response.ok || !result.payload.ok) throw new Error();
+                setStatistics(!statistics);
+              } catch { setError(t('requestFailed')); }
+            },
+          }), t('statistics'),
+        ]),
       ]),
     ]);
   };

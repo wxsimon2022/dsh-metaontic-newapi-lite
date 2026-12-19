@@ -1,3 +1,4 @@
+import { request } from './request.js';
 import { MODELS_PATH } from './constants.js';
 import { formatNumber } from './runtime.js';
 import type {
@@ -17,17 +18,41 @@ export function createModelsPage({ React, h, t }: ClientRuntime) {
     const [loading, setLoading] = React.useState<boolean>(true);
     const [error, setError] = React.useState<string>('');
 
+    const storageKey = 'metaontic:favorites:' + data.baseUrl + ':' + data.account.id;
+    const [favorites, setFavorites] = React.useState<string[]>([]);
+    const [selected, setSelected] = React.useState<string[]>([]);
+    const [onlyFavorites, setOnlyFavorites] = React.useState(false);
+    const [feedback, setFeedback] = React.useState('');
+    const url = data.baseUrl.replace(/\/+$/, '') + '/v1';
+
+    React.useEffect(() => {
+      try {
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        if (Array.isArray(list)) setFavorites(list.filter(item => typeof item === 'string'));
+      } catch { /* Storage is optional. */ }
+    }, [storageKey]);
+
+    function toggle(list: string[], name: string) {
+      return list.includes(name) ? list.filter(item => item !== name) : [...list, name];
+    }
+
+    async function copy(value: string) {
+      try {
+        await navigator.clipboard.writeText(value);
+        setFeedback(t('copiedText'));
+      } catch { setFeedback(t('copyFailed')); }
+    }
+
+    function button(label: string, onClick: () => void, active = false) {
+      return h('button', { key: label, type: 'button', className: 'mat-btn mat-btn-sm', onClick,
+        style: active ? { color: 'var(--mat-accent)' } : undefined }, label);
+    }
+
     async function loadModels(): Promise<void> {
       setLoading(true);
       setError('');
       try {
-        const response = await fetch(MODELS_PATH, { method: 'GET', cache: 'no-store' });
-        let payload: ModelsPayload;
-        try {
-          payload = await response.json() as ModelsPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        const { response, payload } = await request<ModelsPayload>(MODELS_PATH, { method: 'GET', cache: 'no-store' }, data, t);
         if (!response.ok || !payload?.ok || !payload.data) {
           throw new Error(payload?.error?.message || t('modelsLoadFailed'));
         }
@@ -49,6 +74,7 @@ export function createModelsPage({ React, h, t }: ClientRuntime) {
 
     const keyword = query.trim().toLowerCase();
     const filtered = models.filter(model => {
+      if (onlyFavorites && !favorites.includes(model.name)) return false;
       if (group && !model.groups.includes(group)) return false;
       if (!keyword) return true;
       const haystack = [model.name, model.description, ...model.tags, ...model.groups, ...model.endpoints]
@@ -98,6 +124,22 @@ export function createModelsPage({ React, h, t }: ClientRuntime) {
             h('div', { key: 'name', className: 'mat-model-name' }, model.name),
             price ? h('span', { key: 'price', className: 'mat-badge mat-model-price' }, price) : null,
           ]),
+          h('div', { key: 'tools', className: 'mat-tools' }, [
+            button(favorites.includes(model.name) ? '★ ' + t('favorite') : '☆ ' + t('favorite'), () => {
+              const next = toggle(favorites, model.name);
+              setFavorites(next);
+              try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { setFeedback(t('temporary')); }
+            }, favorites.includes(model.name)),
+            button(selected.includes(model.name) ? t('removeCompare') : t('compare'),
+              () => setSelected(toggle(selected, model.name)), selected.includes(model.name)),
+            button(t('copyModel'), () => void copy(model.name)),
+            button(t('sdk'), () => void copy([
+              'from openai import OpenAI',
+              'client = OpenAI(base_url=' + JSON.stringify(url) + ')',
+              'print(client.chat.completions.create(model=' + JSON.stringify(model.name) +
+                ', messages=[{"role":"user","content":"Hello"}]))',
+            ].join('\n'))),
+          ]),
           model.description ? h('p', { key: 'desc', className: 'mat-model-desc' }, model.description) : null,
           model.tags.length > 0 ? h('div', { key: 'tags', className: 'mat-model-tags' }, model.tags.slice(0, 6).map(tag =>
             h('span', { key: tag, className: 'mat-model-tag' }, tag))) : null,
@@ -130,6 +172,18 @@ export function createModelsPage({ React, h, t }: ClientRuntime) {
       ]),
       error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginBottom: 10 } }, error) : null,
       toolbar,
+      h('div', { key: 'filters', className: 'mat-tools' }, [
+        button(onlyFavorites ? t('allModels') : t('onlyFavorites'), () => setOnlyFavorites(!onlyFavorites), onlyFavorites),
+        button(t('copyBase'), () => void copy(url)),
+        h('span', { key: 'feedback', role: 'status' }, feedback),
+      ]),
+      selected.length ? h('div', { key: 'compare', className: 'mat-history' }, [
+        h('strong', { key: 'title' }, t('priceCompare')),
+        ...models.filter(item => selected.includes(item.name)).map(item =>
+          h('div', { key: item.name }, [item.name, item.price && item.price > 0 ? '$' + item.price : '—',
+            item.ratio ?? '—', item.completionRatio ?? '—'].join(' · '))),
+        button(t('clearCompare'), () => setSelected([])),
+      ]) : null,
       h('div', { key: 'count', className: 'mat-model-count' }, t('modelsCount', { count: filtered.length })),
       list,
     ]);

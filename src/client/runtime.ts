@@ -40,6 +40,9 @@ export interface AccountInfo {
 }
 
 export interface DashboardData {
+  sessionId?: string;
+  accounts?: { label?: string; baseUrl: string }[];
+  statistics?: boolean;
   baseUrl: string;
   fetchedAt: string;
   platform: PlatformInfo;
@@ -257,6 +260,7 @@ export interface LoginFormProps {
 }
 
 export interface CardProps {
+  onBalance?: (quota: number) => void;
   data: DashboardData;
 }
 

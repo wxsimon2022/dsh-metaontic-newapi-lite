@@ -1,3 +1,4 @@
+import { request } from './request.js';
 import { API_KEYS_PATH } from './constants.js';
 import {
   apiKeyExpiryLabel,
@@ -44,6 +45,17 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
     const [group, setGroup] = React.useState<string>('');
     const [revealed, setRevealed] = React.useState<Record<string, string>>({});
 
+    React.useEffect(() => {
+      if (!Object.keys(revealed).length) return;
+      const hide = () => setRevealed({});
+      const timer = setTimeout(hide, 30000);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', hide);
+      return () => {
+        clearTimeout(timer);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', hide);
+      };
+    }, [revealed]);
+
     function preferredGroup(list: ApiKeyGroup[]): string {
       const accountGroup = String(data.account.group || '');
       if (accountGroup && list.some(item => item.name === accountGroup)) return accountGroup;
@@ -60,13 +72,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       if (showLoading) setLoading(true);
       setError('');
       try {
-        const response = await fetch(API_KEYS_PATH, { method: 'GET', cache: 'no-store' });
-        let payload: ApiKeysPayload;
-        try {
-          payload = await response.json() as ApiKeysPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        const { response, payload } = await request<ApiKeysPayload>(API_KEYS_PATH, { method: 'GET', cache: 'no-store' }, data, t);
         if (!response.ok || !payload?.ok) {
           throw new Error(payload?.error?.message || t('apiKeyLoadFailed'));
         }
@@ -141,7 +147,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       setError('');
       setNotice('');
       try {
-        const response = await fetch(API_KEYS_PATH, {
+        const { response, payload } = await request<ApiKeyActionPayload>(API_KEYS_PATH, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -151,13 +157,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
             expiredTime,
             group: group || preferredGroup(groups),
           }),
-        });
-        let payload: ApiKeyActionPayload;
-        try {
-          payload = await response.json() as ApiKeyActionPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         if (!response.ok || !payload?.ok) {
           throw new Error(payload?.error?.message || t('apiKeyActionFailed'));
         }
@@ -180,17 +180,11 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       setError('');
       setNotice('');
       try {
-        const response = await fetch(API_KEYS_PATH, {
+        const { response, payload } = await request<ApiKeyActionPayload>(API_KEYS_PATH, {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id, status: nextStatus }),
-        });
-        let payload: ApiKeyActionPayload;
-        try {
-          payload = await response.json() as ApiKeyActionPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         if (!response.ok || !payload?.ok) {
           throw new Error(payload?.error?.message || t('apiKeyActionFailed'));
         }
@@ -212,17 +206,11 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       setError('');
       setNotice('');
       try {
-        const response = await fetch(API_KEYS_PATH, {
+        const { response, payload } = await request<ApiKeyActionPayload>(API_KEYS_PATH, {
           method: 'DELETE',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id }),
-        });
-        let payload: ApiKeyActionPayload;
-        try {
-          payload = await response.json() as ApiKeyActionPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         if (!response.ok || !payload?.ok) {
           throw new Error(payload?.error?.message || t('apiKeyActionFailed'));
         }
@@ -250,17 +238,11 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       setError('');
       setNotice('');
       try {
-        const response = await fetch(API_KEYS_PATH, {
+        const { response, payload } = await request<ApiKeySecretPayload>(API_KEYS_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id }),
-        });
-        let payload: ApiKeySecretPayload;
-        try {
-          payload = await response.json() as ApiKeySecretPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         const key = payload?.data?.key;
         if (!response.ok || !payload?.ok || typeof key !== 'string' || !key) {
           throw new Error(payload?.error?.message || t('apiKeyRevealFailed'));
@@ -268,7 +250,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
         if (copyOnly) {
           await writeKey(key);
         } else {
-          setRevealed(previous => ({ ...previous, [String(id)]: key }));
+          if (typeof document === 'undefined' || !document.hidden) setRevealed({ [String(id)]: key });
         }
       } catch (failure) {
         setError(failure instanceof Error && failure.message ? failure.message : t('apiKeyRevealFailed'));
@@ -285,6 +267,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
         await toggleReveal(apiKey, true);
         return;
       }
+      setRevealed({});
       await writeKey(key);
     }
 
@@ -409,12 +392,18 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       : h('div', { key: 'list', className: 'mat-key-list' }, keys.map(apiKey => {
         const id = Number(apiKey.id);
         const keyText = revealed[String(id)];
+        const expiry = Number(apiKey.expired_time);
+        const remaining = Number(apiKey.remain_quota);
+        const low = !apiKey.unlimited_quota && remaining <= (remaining + Number(apiKey.used_quota || 0)) * 0.1;
         const enabled = Number(apiKey.status) === 1;
         return h('div', { key: String(apiKey.id), className: 'mat-key-item' }, [
           h('div', { key: 'head', className: 'mat-key-head' }, [
             h('div', { key: 'name', className: 'mat-key-name' }, apiKey.name || t('empty')),
             h('span', { key: 'status', className: `mat-badge ${apiKeyStatusTone(apiKey.status)}` },
               apiKeyStatusLabel(t, apiKey.status)),
+            enabled && low ? h('span', { key: 'low', className: 'mat-badge' }, t('lowQuota')) : null,
+            expiry > 0 && expiry <= Date.now() / 1000 + 604800
+              ? h('span', { key: 'expiry', className: 'mat-badge' }, t(expiry <= Date.now() / 1000 ? 'expiredKey' : 'soon')) : null,
             apiKey.group ? h('span', { key: 'group', className: 'mat-badge' }, apiKey.group) : null,
           ]),
           keyText ? h('code', {

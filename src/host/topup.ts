@@ -90,3 +90,13 @@ export async function createTopup(options: CreateTopupOptions): Promise<TopupPay
     ...payment,
   };
 }
+
+export async function checkTopup(options: QueryOptions, order: string) {
+  if (!order || order.length > 128) throw new QueryError('INVALID_REQUEST', '订单号无效。');
+  const upstream = upstreamOptions(options);
+  const result = unwrap(await readJson(endpoint(upstream.baseUrl, 'api/user/topup/self?p=1&page_size=20'), upstream));
+  const items = isRecord(result) ? result.items : null;
+  if (!Array.isArray(items)) return { paid: null };
+  const match = items.find(item => isRecord(item) && item.trade_no === order);
+  return { paid: match ? match.status === 'success' : null };
+}

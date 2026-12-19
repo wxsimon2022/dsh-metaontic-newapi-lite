@@ -40,10 +40,13 @@ export interface LoginRecord {
   baseUrl: string;
   accessToken: string;
   savedAt?: string;
+  sessionId?: string;
+  label?: string;
+  others?: LoginRecord[];
 }
 
 export interface LoginStore {
-  save(baseUrl: unknown, accessToken: unknown): Promise<void>;
+  save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'others'>): Promise<void>;
   load(): Promise<LoginRecord | null>;
   clear(): Promise<void>;
 }

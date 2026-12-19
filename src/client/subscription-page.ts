@@ -1,3 +1,4 @@
+import { request, usePaymentCheck } from './request.js';
 import { SUBSCRIPTION_PATH } from './constants.js';
 import { formatNumber, formatPercent, formatQuota, paymentCurrency } from './runtime.js';
 import type {
@@ -85,13 +86,7 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
       if (showLoading) setLoading(true);
       setError('');
       try {
-        const response = await fetch(SUBSCRIPTION_PATH, { method: 'GET', cache: 'no-store' });
-        let payload: SubscriptionConfigPayload;
-        try {
-          payload = await response.json() as SubscriptionConfigPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        const { response, payload } = await request<SubscriptionConfigPayload>(SUBSCRIPTION_PATH, { method: 'GET', cache: 'no-store' }, data, t);
         if (!response.ok || !payload?.ok || !payload.data) {
           throw new Error(payload?.error?.message || t('subscriptionLoadFailed'));
         }
@@ -112,6 +107,18 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
       void loadConfig();
     }, [data.baseUrl]);
 
+    usePaymentCheck(React, payment?.payUrl, async isCurrent => {
+      const { response, payload } = await request<SubscriptionConfigPayload>(SUBSCRIPTION_PATH, { method: 'GET' }, data, t);
+      const next = payload.data?.subscriptions;
+      if (!response.ok || !payload.ok || !next) return false;
+      const updated = next.some(item => item.planId === payment?.planId &&
+        !config?.subscriptions?.some(old => old.id === item.id && old.endTime === item.endTime));
+      if (!isCurrent() || !updated) return false;
+      setConfig(previous => ({ ...previous, subscriptions: next }));
+      setNotice(t('subscriptionUpdated'));
+      return true;
+    });
+
     async function submit(event?: FormEventLike): Promise<void> {
       event?.preventDefault?.();
       if (!selectedPlanId || !paymentMethod) {
@@ -123,17 +130,11 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
       setNotice('');
       setPayment(null);
       try {
-        const response = await fetch(SUBSCRIPTION_PATH, {
+        const { response, payload } = await request<SubscriptionPaymentPayload>(SUBSCRIPTION_PATH, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ planId: selectedPlanId, paymentMethod }),
-        });
-        let payload: SubscriptionPaymentPayload;
-        try {
-          payload = await response.json() as SubscriptionPaymentPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         if (!response.ok || !payload?.ok || !payload.data?.payUrl) {
           throw new Error(payload?.error?.message || t('subscriptionCreateFailed'));
         }
@@ -165,6 +166,8 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
             h('span', { key: 'status', className: `mat-badge ${statusTone(record.status)}` }, statusLabel(t, record.status)),
           ]),
           h('div', { key: 'meta', className: 'mat-sub-meta' }, [
+            record.endTime > Date.now() / 1000 ? h('span', { key: 'days' },
+              t('daysLeft', { count: Math.ceil((record.endTime - Date.now() / 1000) / 86400) })) : null,
             h('span', { key: 'end' }, `${t('subscriptionEndsAt')} ${dateTime(record.endTime, t('empty'))}`),
             h('span', { key: 'remaining' }, `${t('subscriptionRemainingQuota')} ${formatQuota(remaining, data.platform)}`),
             record.nextResetTime > 0

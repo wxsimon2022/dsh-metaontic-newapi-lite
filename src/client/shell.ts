@@ -131,7 +131,13 @@ export function createLoginForm(runtime: ClientRuntime) {
       h('p', { key: 'privacy', className: 'mat-hint mat-login-privacy' }, t('tokenPrivacy')),
         !token.trim() && !pending
           ? h('div', { key: 'register', className: 'mat-register' }, [
-            h('span', { key: 'prompt', className: 'mat-hint' }, t('registerPrompt')),
+            h('span', {
+              key: 'prompt', className: 'mat-hint mat-register-prompt', tabIndex: 0,
+              'aria-describedby': 'mat-register-offer',
+            }, [
+              t('registerPrompt'),
+              h('span', { key: 'offer', id: 'mat-register-offer', role: 'tooltip' }, t('registerDiscount')),
+            ]),
             h('div', { key: 'actions', className: 'mat-register-actions' }, [
             h('a', {
               key: 'link',

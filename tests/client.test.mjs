@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 function createReactHarness() {
   const states = new Map();
-  const startedEffects = new Set();
+  const startedEffects = new Map();
   const effects = [];
   const componentIds = new WeakMap();
   let nextComponentId = 1;
@@ -38,11 +38,14 @@ function createReactHarness() {
         states.set(key, typeof value === 'function' ? value(states.get(key)) : value);
       }];
     },
-    useEffect(effect) {
+    useEffect(effect, dependencies) {
       const key = hookKey(cursor++);
-      if (!startedEffects.has(key)) {
-        startedEffects.add(key);
-        effects.push(effect);
+      const previous = startedEffects.get(key);
+      if (!previous || dependencies.some((value, i) => !Object.is(value, previous.dependencies[i]))) {
+        effects.push(() => {
+          previous?.cleanup?.();
+          startedEffects.set(key, { dependencies, cleanup: effect() });
+        });
       }
     },
   };
@@ -182,7 +185,9 @@ test('shows the registration link only while the access token is empty', async (
       callback();
     },
     locale: {
-      register() {},
+      register(_ns, dictionaries) {
+        assert.equal(dictionaries.zh.registerDiscount, '注册享受9折优惠');
+      },
       bind() {
         return key => key;
       },
@@ -207,6 +212,12 @@ test('shows the registration link only while the access token is empty', async (
   const registerLink = nodes.find(node => node.type === 'a' && node.props.href === 'https://ai.bileego.com/sign-up?aff=VzYr');
   assert.ok(registerLink);
   const inlineButton = nodes.find(node => node.type === 'button' && node.props.className === 'mat-btn mat-btn-register');
+  const prompt = nodes.find(node => node.props?.children?.[0] === 'registerPrompt');
+  assert.equal(prompt.props.tabIndex, 0);
+  const tooltip = nodes.find(node => node.props?.id === prompt.props['aria-describedby']);
+  assert.equal(tooltip.props.role, 'tooltip');
+  assert.equal(tooltip.props.children[0], 'registerDiscount');
+  assert.match(code, /mat-register-prompt:is\(:hover,:focus-visible\)/);
   assert.equal(registerLink.props.title, 'registerOffer');
   assert.equal(inlineButton.props.title, 'registerOffer');
   assert.equal(registerLink.props.target, '_blank');
@@ -299,6 +310,10 @@ test('shows remaining quota with a matching progress width', async () => {
   assert.match(fill.props.className, /mat-progress-danger/);
   assert.equal(Math.round(Number.parseFloat(fill.props.style.width) * 10) / 10, 1.4);
   assert.deepEqual(percentage?.props.children, ['剩余 1.4%']);
+  await nodes.find(node => node.props?.children?.[0] === 'logout').props.onClick();
+  const afterFailure = render();
+  assert.ok(afterFailure.some(node => node.props?.children?.[0] === 'logoutFailed'));
+  assert.ok(afterFailure.some(node => node.props?.className === 'mat-card mat-overview'));
 });
 
 test('lists API keys masked and reveals one only on request', async () => {
@@ -345,10 +360,10 @@ test('lists API keys masked and reveals one only on request', async () => {
               id: 7,
               name: 'dsh-desktop',
               status: 1,
-              remain_quota: 500000,
+              remain_quota: 10,
               used_quota: 1000,
               unlimited_quota: false,
-              expired_time: -1,
+              expired_time: Math.floor(Date.now() / 1000) + 3600,
               group: 'svip',
             }],
           },
@@ -370,7 +385,8 @@ test('lists API keys masked and reveals one only on request', async () => {
     }
     throw new Error(`unexpected request: ${method} ${target}`);
   };
-  vm.runInNewContext(code, { window, console, URL, setTimeout, clearTimeout, fetch, navigator: { clipboard: { writeText: async value => { assert.equal(value, 'sk-explicit-reveal'); } } } });
+  const timers = new Map();
+  vm.runInNewContext(code, { window, console, URL, setTimeout: (fn, ms) => timers.set(ms, fn), clearTimeout() {}, fetch, navigator: { clipboard: { writeText: async value => { assert.equal(value, 'sk-explicit-reveal'); } } } });
 
   const { React, render: renderTree } = createReactHarness();
 
@@ -445,6 +461,12 @@ test('lists API keys masked and reveals one only on request', async () => {
   const secret = nodes.find(node => node.type === 'code' && String(node.props?.className || '').startsWith('mat-key-secret'));
   assert.equal(secret?.props.children[0], 'sk-explicit-reveal');
 
+  assert.ok(nodes.some(node => node.props?.children?.[0] === 'lowQuota'));
+  assert.ok(nodes.some(node => node.props?.children?.[0] === 'soon'));
+  render();
+  timers.get(30000)();
+  nodes = render();
+  assert.equal(JSON.stringify(nodes).includes('sk-explicit-reveal'), false);
   const newKey = nodes.find(node => node.type === 'button' && node.props?.children?.[0] === 'apiKeyNew');
   assert.ok(newKey);
   newKey.props.onClick();
@@ -499,6 +521,9 @@ test('keeps recharge on the overview page and shows a signed payment link', asyn
   let capturedPayment;
   const fetch = async (url, init = {}) => {
     const target = String(url);
+    if (target.endsWith('?order=USR6NOtclRqn1795355599')) {
+      return { ok: true, json: async () => ({ ok: true, data: { paid: true } }) };
+    }
     const method = String(init.method || 'GET').toUpperCase();
     if (target.endsWith('/api/dsh-metaontic-newapi-lite.session')) {
       return {
@@ -547,7 +572,8 @@ test('keeps recharge on the overview page and shows a signed payment link', asyn
     }
     throw new Error(`unexpected request: ${method} ${target}`);
   };
-  vm.runInNewContext(code, { window, console, URL, setTimeout, clearTimeout, fetch });
+  let check;
+  vm.runInNewContext(code, { window, console, URL, setTimeout(fn) { check = fn; }, clearTimeout, fetch });
 
   const { React, render: renderTree } = createReactHarness();
 
@@ -613,6 +639,9 @@ test('keeps recharge on the overview page and shows a signed payment link', asyn
   assert.equal(payLink?.props.href, 'https://pay.example.com/submit.php?sign=abc123&type=wxpay');
   assert.equal(payLink?.props.target, '_blank');
   assert.equal(payLink?.props.rel, 'noopener noreferrer');
+  render();
+  await check();
+  assert.ok(render().some(node => node.props?.children?.[0] === 'orderPaid'));
 });
 
 test('shows subscriptions on their own page and creates a signed subscription link', async () => {
@@ -676,7 +705,7 @@ test('shows subscriptions on their own page and creates a signed subscription li
               status: 'active',
               source: 'epay',
               startTime: 1790000000,
-              endTime: 1792592000,
+              endTime: Math.floor(Date.now() / 1000) + 86400,
               amountTotal: 6780822,
               amountUsed: 780822,
               nextResetTime: 0,
@@ -753,6 +782,7 @@ test('shows subscriptions on their own page and creates a signed subscription li
   assert.ok(nodes.some(node => node.props?.className === 'mat-sub-plan mat-sub-plan-active'));
   assert.ok(nodes.some(node => node.props?.className === 'mat-sub-plan-price' && node.props.children?.[0] === '¥99'));
   assert.ok(nodes.some(node => node.props?.className === 'mat-sub-current'));
+  assert.ok(nodes.some(node => node.props?.children?.[0] === 'daysLeft'));
   assert.ok(nodes.some(node => node.props?.children?.[0] === '短视频生成套餐'));
   assert.equal(nodes.some(node => node.props?.className === 'mat-key-item'), false);
 
@@ -832,7 +862,10 @@ test('shows the model plaza and filters models by search and group', async () =>
     }
     throw new Error(`unexpected request: ${method} ${target}`);
   };
-  vm.runInNewContext(code, { window, console, URL, setTimeout, clearTimeout, fetch });
+  let copied;
+  vm.runInNewContext(code, { window, console, URL, setTimeout, clearTimeout, fetch,
+    navigator: { clipboard: { writeText: async text => { copied = text; } } } });
+
 
   const { React, render: renderTree } = createReactHarness();
   const client = registration.factory(() => React);
@@ -881,6 +914,16 @@ test('shows the model plaza and filters models by search and group', async () =>
   assert.ok(nodes.some(node => node.props?.className === 'mat-model-desc' && node.props?.children?.[0] === 'DeepSeek V4 pro'));
   assert.equal(nodes.some(node => node.props?.className === 'mat-key-item'), false);
 
+  const click = label => render().find(node => node.type === 'button' && node.props.children[0] === label).props.onClick();
+  click('compare');
+  assert.ok(JSON.stringify(render()).includes('deepseekv4pro · — · 37.5 · 1'));
+  click('☆ favorite');
+  click('onlyFavorites');
+  assert.equal(render().some(node => node.props?.children?.[0] === 'GLM-5.3'), false);
+  click('allModels');
+  await click('sdk');
+  assert.match(copied, /OpenAI.*https:.*v1/);
+  assert.match(copied, /deepseekv4pro/);
   const search = nodes.find(node => node.type === 'input' && node.props?.type === 'search');
   assert.ok(search);
   search.props.onChange({ target: { value: 'GLM' } });

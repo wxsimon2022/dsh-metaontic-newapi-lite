@@ -100,7 +100,7 @@ export function apply(ctx: PluginContext): (() => void) | undefined {
     }),
     connectionFetch.register({
       path: SESSION_ROUTE,
-      methods: ['GET', 'DELETE'],
+      methods: ['GET', 'POST', 'DELETE'],
       requestBody: 'buffered',
       fetch: createSessionHandler({ store, reporter }),
     }),

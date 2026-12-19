@@ -203,6 +203,7 @@ test('migrates the legacy login file when the renamed storage directory is empty
   const loaded = await store.load();
   assert.equal(loaded.baseUrl, 'https://ai.bileego.com');
   assert.equal(loaded.accessToken, 'saved-test-token');
+  await assert.rejects(stat(join(legacyDirectory, 'login.json')), { code: 'ENOENT' });
   const migrated = JSON.parse(await readFile(join(root, '.dsh-metaontic-newapi-lite', 'login.json'), 'utf8'));
   assert.equal(migrated.accessToken, 'saved-test-token');
   assert.equal((await stat(join(root, '.dsh-metaontic-newapi-lite', 'login.json'))).mode & 0o777, 0o600);

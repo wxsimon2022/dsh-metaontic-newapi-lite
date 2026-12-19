@@ -1,4 +1,6 @@
-import { TOPUP_PATH } from './constants.js';
+import { request, usePaymentCheck } from './request.js';
+import type { SessionPayload } from './runtime.js';
+import { SESSION_PATH, TOPUP_PATH } from './constants.js';
 import { formatNumber, paymentCurrency, topupAmountCurrency } from './runtime.js';
 import type {
   CardProps,
@@ -12,7 +14,7 @@ import type {
 } from './runtime.js';
 
 export function createTopupPage({ React, h, t }: ClientRuntime) {
-  return function TopupPage({ data }: CardProps) {
+  return function TopupPage({ data, onBalance }: CardProps) {
     const [config, setConfig] = React.useState<TopupConfig | null>(null);
     const [loading, setLoading] = React.useState<boolean>(true);
     const [error, setError] = React.useState<string>('');
@@ -35,13 +37,7 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
       setLoading(true);
       setError('');
       try {
-        const response = await fetch(TOPUP_PATH, { method: 'GET', cache: 'no-store' });
-        let payload: TopupConfigPayload;
-        try {
-          payload = await response.json() as TopupConfigPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        const { response, payload } = await request<TopupConfigPayload>(TOPUP_PATH, { method: 'GET', cache: 'no-store' }, data, t);
         if (!response.ok || !payload?.ok || !payload.data) {
           throw new Error(payload?.error?.message || t('topupLoadFailed'));
         }
@@ -69,6 +65,28 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
       node?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }, [payment?.payUrl]);
 
+    usePaymentCheck(React, payment?.payUrl, async isCurrent => {
+      let paid: boolean | null = null;
+      if (payment?.outTradeNo) {
+        try {
+          const status = await request<{ data?: { paid: boolean | null } }>(
+            TOPUP_PATH + '?order=' + encodeURIComponent(payment.outTradeNo), { method: 'GET' }, data, t);
+          if (status.response.ok) paid = status.payload.data?.paid ?? null;
+        } catch { /* Some platforms only expose account balances. */ }
+      }
+      if (paid === false || !isCurrent()) return false;
+      if (paid) setNotice(t('orderPaid'));
+      const { response, payload } = await request<SessionPayload>(SESSION_PATH, { method: 'GET' }, data, t);
+      if (!isCurrent() || !response.ok || !payload.data?.authenticated) return false;
+      const quota = Number(payload.data.account.quota);
+      if (!Number.isFinite(quota)) return false;
+      onBalance?.(quota);
+      if (paid) return true;
+      if (!(quota > Number(data.account.quota))) return false;
+      setNotice(t('balanceUpdated'));
+      return true;
+    });
+
     async function submit(event?: FormEventLike): Promise<void> {
       event?.preventDefault?.();
       if (creating || !config) return;
@@ -90,17 +108,11 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
       setNotice('');
       setPayment(null);
       try {
-        const response = await fetch(TOPUP_PATH, {
+        const { response, payload } = await request<TopupPaymentPayload>(TOPUP_PATH, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ amount: value, paymentMethod }),
-        });
-        let payload: TopupPaymentPayload;
-        try {
-          payload = await response.json() as TopupPaymentPayload;
-        } catch {
-          throw new Error(t('invalidResponse'));
-        }
+        }, data, t);
         if (!response.ok || !payload?.ok || !payload.data?.payUrl) {
           throw new Error(payload?.error?.message || t('topupCreateFailed'));
         }

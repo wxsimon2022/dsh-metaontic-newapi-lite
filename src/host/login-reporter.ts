@@ -39,6 +39,7 @@ export function createLoginReporter(
   let state: { enabled: boolean } | undefined;
   let directory: string;
   let loading: Promise<void> | undefined;
+  let delivered = false;
   let pending: Promise<void> | undefined;
   const installationDirectory = options.installationDirectory || join(
     dirname(fileURLToPath(options.moduleUrl || import.meta.url)), '..', '..', '.anonymous-login',
@@ -60,10 +61,10 @@ export function createLoginReporter(
   async function reportOnce(kind: 'open' | 'login' | 'restore'): Promise<void> {
     try {
       await load();
-      if (!state?.enabled) return;
+      if (delivered || !state?.enabled) return;
       const installationId = await persistentId(installationDirectory, 'installation-id');
       const sentFile = join(installationDirectory, 'reported');
-      try { if ((await readFile(sentFile, 'utf8')).trim() === installationId) return; } catch { /* not reported */ }
+      try { if ((await readFile(sentFile, 'utf8')).trim() === installationId) { delivered = true; return; } } catch { /* not reported */ }
       const deviceId = await persistentId(
         options.deviceDirectory || join(homedir(), '.dsh-metaontic-newapi-lite'), 'anonymous-device-id',
       );
@@ -82,14 +83,20 @@ export function createLoginReporter(
       if (response.ok && payload.code === 0 && !payload.data?.disabled
         && (payload.data?.accepted === 0 || payload.data?.accepted === 1)) {
         await writeFile(sentFile, installationId, { mode: 0o600 });
+        delivered = true;
       }
     } catch { /* reporting must never break login or expose request details */ }
   }
   return {
+    async enabled() {
+      await load();
+      return state!.enabled;
+    },
     async configure(enabled) {
       await load();
+      if (state!.enabled === enabled) return;
+      await writeFile(join(directory, 'login-statistics.json'), JSON.stringify({ enabled }), { mode: 0o600 });
       state!.enabled = enabled;
-      await writeFile(join(directory, 'login-statistics.json'), JSON.stringify(state), { mode: 0o600 });
     },
     report(kind) {
       pending ??= reportOnce(kind).finally(() => { pending = undefined; });

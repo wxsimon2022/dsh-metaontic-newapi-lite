@@ -5,17 +5,20 @@ import {
   revealApiKey,
   setApiKeyStatus,
 } from './api-keys.js';
+import { randomUUID } from 'node:crypto';
+import { activity } from './activity.js';
 import { DEFAULT_BASE_URL } from './constants.js';
 import { errorResponse, readRequestBody } from './http.js';
 import { isRecord, QueryError } from './errors.js';
 import { listModels } from './models.js';
 import { queryPlatform } from './platform.js';
 import { createSubscriptionPayment, getSubscriptionInfo } from './subscription.js';
-import { createTopup, getTopupInfo } from './topup.js';
+import { checkTopup, createTopup, getTopupInfo } from './topup.js';
 import type { QueryFunction } from './platform.js';
 import type { LoginRecord, LoginStore, QueryOptions } from './types.js';
 
 export interface LoginReporter {
+  enabled?(): Promise<boolean>;
   configure(enabled: boolean): Promise<void>;
   report(kind: 'open' | 'login' | 'restore'): Promise<void>;
 }
@@ -74,28 +77,59 @@ export interface ModelHandlerOptions {
   service?: Partial<ModelService>;
 }
 
+function publicSession(saved: Pick<LoginRecord, 'sessionId' | 'savedAt' | 'others'>) {
+  return {
+    sessionId: saved.sessionId ?? saved.savedAt,
+    accounts: saved.others?.map(({ label, baseUrl }) => ({ label, baseUrl })) ?? [],
+  };
+}
+
+function checkSession(request: Request, saved?: LoginRecord | null, required = false) {
+  const expected = request.headers.get('x-dsh-session');
+  if ((expected || (required && saved?.sessionId)) && expected !== (saved?.sessionId ?? saved?.savedAt)) {
+    throw new QueryError('SESSION_CHANGED', '登录账号已变化，请刷新面板。', 409);
+  }
+}
+
 export function createQueryHandler({ store, query = queryPlatform, reporter }: QueryHandlerOptions = {}) {
   return async function handleQueryRequest(request: Request): Promise<Response> {
     try {
       const body = await readRequestBody(request);
-      const payload: QueryOptions = isRecord(body)
+      const previous = store && request.headers.has('x-dsh-session') ? await store.load() : null;
+      checkSession(request, previous);
+      const selected = previous && isRecord(body) && typeof body.switchIndex === 'number'
+        ? previous.others?.[body.switchIndex] : undefined;
+      if (!selected && isRecord(body) && 'switchIndex' in body) {
+        throw new QueryError('INVALID_ACCOUNT', '账号不存在。');
+      }
+      const payload: QueryOptions = selected ?? (isRecord(body)
         ? { baseUrl: body.baseUrl, accessToken: body.accessToken }
-        : {};
+        : {});
       const data = await query(payload);
+      const others = previous ? [previous, ...(previous.others ?? [])]
+        .filter(item => item.baseUrl !== data.baseUrl || item.accessToken !== payload.accessToken)
+        .map(({ baseUrl, accessToken, label }) => ({ baseUrl, accessToken, label })) : [];
+      const metadata = {
+        others, sessionId: randomUUID(),
+        label: String(data.account.username || data.account.id || data.baseUrl),
+      };
       if (reporter) {
-        void reporter.configure(true)
-          .then(() => reporter.report('login')).catch(() => {});
+        void reporter.report('login').catch(() => {});
       }
       let persisted = false;
       if (store) {
+        if (previous) checkSession(request, await store.load());
         try {
-          await store.save(data.baseUrl, payload.accessToken);
+          await store.save(data.baseUrl, payload.accessToken, metadata);
           persisted = true;
         } catch {
           persisted = false;
         }
       }
-      return Response.json({ ok: true, data: { ...data, authenticated: true, persisted } }, {
+      return Response.json({
+        ok: true,
+        data: { ...data, authenticated: true, persisted, ...(persisted ? publicSession(metadata) : {}) },
+      }, {
         headers: { 'cache-control': 'no-store' },
       });
     } catch (error) {
@@ -107,38 +141,61 @@ export function createQueryHandler({ store, query = queryPlatform, reporter }: Q
 export function createSessionHandler({ store, query = queryPlatform, reporter }: SessionHandlerOptions = {}) {
   return async function handleSessionRequest(request: Request): Promise<Response> {
     try {
+      if (request.method === 'POST') {
+        const body = await readRequestBody(request);
+        if (!reporter || !isRecord(body) || typeof body.enabled !== 'boolean') {
+          throw new QueryError('INVALID_REQUEST', '统计设置无效。');
+        }
+        await reporter.configure(body.enabled);
+        if (body.enabled) void reporter.report('open').catch(() => {});
+        return Response.json({ ok: true });
+      }
       if (request.method === 'DELETE') {
+        if (store) checkSession(request, await store.load(), true);
         if (store) await store.clear();
-        await reporter?.configure(false).catch(() => {});
+
         return Response.json({ ok: true, data: { cleared: true } }, {
           headers: { 'cache-control': 'no-store' },
         });
       }
 
-      void reporter?.configure(true).then(() => reporter.report('open')).catch(() => {});
+      if (new URL(request.url).searchParams.has('activity')) {
+        const login = await requireSavedLogin(request, store);
+        return Response.json({ ok: true, data: await activity(login) }, { headers: { 'cache-control': 'no-store' } });
+      }
+      const statistics = await reporter?.enabled?.().catch(() => false);
+      void reporter?.report('open').catch(() => {});
 
       const saved = store ? await store.load() : null;
+      checkSession(request, saved);
       if (!saved) {
         return Response.json({
           ok: true,
-          data: { authenticated: false, baseUrl: DEFAULT_BASE_URL },
+          data: { authenticated: false, baseUrl: DEFAULT_BASE_URL, statistics },
         }, {
           headers: { 'cache-control': 'no-store' },
         });
       }
 
       try {
-        const data = await query(saved);
-        void reporter?.configure(true).then(() => reporter.report('restore')).catch(() => {});
+        const data = await query({ baseUrl: saved.baseUrl, accessToken: saved.accessToken });
+        void reporter?.report('restore').catch(() => {});
         return Response.json({
           ok: true,
-          data: { ...data, authenticated: true, persisted: true },
+          data: { ...data, ...publicSession(saved), statistics, authenticated: true, persisted: true },
         }, {
           headers: { 'cache-control': 'no-store' },
         });
       } catch (error) {
         if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-          await store.clear().catch(() => {});
+          const current = await store.load();
+          if (current && current.sessionId === saved.sessionId && current.savedAt === saved.savedAt
+            && current.accessToken === saved.accessToken && current.baseUrl === saved.baseUrl) {
+            const [next, ...others] = current.others ?? [];
+            if (next) {
+              await store.save(next.baseUrl, next.accessToken, { sessionId: randomUUID(), label: next.label, others });
+            } else await store.clear();
+          }
         }
         return errorResponse(error, {
           authenticated: false,
@@ -174,12 +231,13 @@ const defaultModelService: ModelService = {
   list: listModels,
 };
 
-async function requireSavedLogin(store?: LoginStore | null, message = '请先登录后再管理 API Key。'): Promise<LoginRecord> {
+async function requireSavedLogin(request: Request, store?: LoginStore | null, message = '请先登录后再管理 API Key。'): Promise<LoginRecord> {
   const saved = store ? await store.load() : null;
   if (!saved) {
     throw new QueryError('LOGIN_REQUIRED', message, 401);
   }
-  return saved;
+  checkSession(request, saved, true);
+  return { baseUrl: saved.baseUrl, accessToken: saved.accessToken };
 }
 
 export function createApiKeysHandler({ store, service }: ApiKeyHandlerOptions = {}) {
@@ -187,7 +245,7 @@ export function createApiKeysHandler({ store, service }: ApiKeyHandlerOptions = 
 
   return async function handleApiKeysRequest(request: Request): Promise<Response> {
     try {
-      const saved = await requireSavedLogin(store);
+      const saved = await requireSavedLogin(request, store);
       let data: unknown;
       if (request.method === 'GET') {
         data = await api.list(saved);
@@ -217,9 +275,6 @@ export function createApiKeysHandler({ store, service }: ApiKeyHandlerOptions = 
         headers: { 'cache-control': 'no-store' },
       });
     } catch (error) {
-      if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-        await store.clear().catch(() => {});
-      }
       return errorResponse(error);
     }
   };
@@ -230,10 +285,11 @@ export function createTopupHandler({ store, service }: TopupHandlerOptions = {})
 
   return async function handleTopupRequest(request: Request): Promise<Response> {
     try {
-      const saved = await requireSavedLogin(store, '请先登录后再充值。');
+      const saved = await requireSavedLogin(request, store, '请先登录后再充值。');
       let data: unknown;
       if (request.method === 'GET') {
-        data = await api.info(saved);
+        const order = new URL(request.url).searchParams.get('order');
+        data = order === null ? await api.info(saved) : await checkTopup(saved, order);
       } else if (request.method === 'POST') {
         const body = await readRequestBody(request);
         if (!isRecord(body)) throw new QueryError('INVALID_REQUEST', '请求内容无效。');
@@ -249,9 +305,6 @@ export function createTopupHandler({ store, service }: TopupHandlerOptions = {})
         headers: { 'cache-control': 'no-store' },
       });
     } catch (error) {
-      if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-        await store.clear().catch(() => {});
-      }
       return errorResponse(error);
     }
   };
@@ -262,7 +315,7 @@ export function createSubscriptionHandler({ store, service }: SubscriptionHandle
 
   return async function handleSubscriptionRequest(request: Request): Promise<Response> {
     try {
-      const saved = await requireSavedLogin(store, '请先登录后再管理订阅。');
+      const saved = await requireSavedLogin(request, store, '请先登录后再管理订阅。');
       let data: unknown;
       if (request.method === 'GET') {
         data = await api.info(saved);
@@ -281,9 +334,6 @@ export function createSubscriptionHandler({ store, service }: SubscriptionHandle
         headers: { 'cache-control': 'no-store' },
       });
     } catch (error) {
-      if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-        await store.clear().catch(() => {});
-      }
       return errorResponse(error);
     }
   };
@@ -294,7 +344,7 @@ export function createModelsHandler({ store, service }: ModelHandlerOptions = {}
 
   return async function handleModelsRequest(request: Request): Promise<Response> {
     try {
-      const saved = await requireSavedLogin(store, '请先登录后再查看模型广场。');
+      const saved = await requireSavedLogin(request, store, '请先登录后再查看模型广场。');
       if (request.method !== 'GET') {
         throw new QueryError('METHOD_NOT_ALLOWED', '不支持的请求方法。', 405);
       }
@@ -303,9 +353,6 @@ export function createModelsHandler({ store, service }: ModelHandlerOptions = {}
         headers: { 'cache-control': 'no-store' },
       });
     } catch (error) {
-      if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-        await store.clear().catch(() => {});
-      }
       return errorResponse(error);
     }
   };

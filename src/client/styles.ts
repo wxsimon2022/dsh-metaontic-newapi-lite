@@ -1,4 +1,16 @@
 export const PANEL_CSS = `
+  .mat-tools,.mat-history>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0}
+  .mat-history{margin:12px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  .mat-history>div{border-bottom:1px solid var(--mat-border)}
+  .mat-day{display:grid;grid-template-columns:92px 1fr auto;align-items:center;gap:12px;margin:8px 0}
+  .mat-day meter{width:100%}
+  .mat-register-prompt{position:relative;cursor:help}
+  .mat-register-prompt [role=tooltip]{
+    display:none;position:absolute;bottom:calc(100% + 6px);left:0;z-index:3;
+    padding:5px 9px;border-radius:7px;background:var(--mat-ink);color:var(--mat-surface);
+    white-space:nowrap;font-size:12px;line-height:1.5;pointer-events:none;
+  }
+  .mat-register-prompt:is(:hover,:focus-visible) [role=tooltip]{display:block}
   .mat-root,.mat-token-dialog{
     --mat-accent:var(--dsw-alias-label-link,#0071e3);
     --mat-primary:#0066cc;

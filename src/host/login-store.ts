@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { access, chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,13 +40,18 @@ export async function resolveStorageDirectory({ ctx, moduleUrl }: { ctx?: Plugin
   throw new QueryError('STORAGE_UNAVAILABLE', '无法确定本机登录信息的保存位置。', 500);
 }
 
-function parseLogin(text: string): LoginRecord | null {
+function parseLogin(text: string, nested = false): LoginRecord | null {
   try {
     const saved: unknown = JSON.parse(text);
     if (!isRecord(saved)) return null;
     return {
       baseUrl: normalizeBaseUrl(saved?.baseUrl),
       accessToken: normalizeAccessToken(saved?.accessToken),
+      sessionId: typeof saved.sessionId === 'string' ? saved.sessionId : undefined,
+      label: typeof saved.label === 'string' ? saved.label : undefined,
+      others: !nested && Array.isArray(saved.others)
+        ? saved.others.map(item => parseLogin(JSON.stringify(item), true)).filter((item): item is LoginRecord => !!item)
+        : undefined,
       savedAt: typeof saved?.savedAt === 'string' ? saved.savedAt : undefined,
     };
   } catch {
@@ -78,12 +84,21 @@ export function createLoginStore({ ctx, directory, moduleUrl = import.meta.url }
     return join(await storageDirectory(), STORAGE_FILE_NAME);
   }
 
+  async function removeLegacy(path: string) {
+    try {
+      await unlink(join(dirname(dirname(path)), LEGACY_STORAGE_DIR_NAME, STORAGE_FILE_NAME));
+    } catch (error) {
+      if (!hasErrorCode(error) || error.code !== 'ENOENT') throw error;
+    }
+  }
+
   const store: LoginStore = {
-    async save(baseUrl: unknown, accessToken: unknown): Promise<void> {
+    async save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'others'>): Promise<void> {
       const path = await filePath();
-      const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+      const temporary = `${path}.${randomUUID()}.tmp`;
       const payload = JSON.stringify({
         version: 1,
+        ...metadata,
         baseUrl: normalizeBaseUrl(baseUrl),
         accessToken: normalizeAccessToken(accessToken),
         savedAt: new Date().toISOString(),
@@ -92,7 +107,13 @@ export function createLoginStore({ ctx, directory, moduleUrl = import.meta.url }
         await writeFile(temporary, payload, { mode: 0o600 });
         await chmod(temporary, 0o600);
         await rename(temporary, path);
-        await chmod(path, 0o600);
+        if (!directory) {
+          const verified = await readLogin(path);
+          if (verified?.accessToken !== normalizeAccessToken(accessToken) || verified.baseUrl !== normalizeBaseUrl(baseUrl)) {
+            throw new QueryError('STORAGE_UNAVAILABLE', '登录信息校验失败。', 500);
+          }
+          await removeLegacy(path);
+        }
       } finally {
         await unlink(temporary).catch(() => {});
       }
@@ -101,23 +122,26 @@ export function createLoginStore({ ctx, directory, moduleUrl = import.meta.url }
     async load(): Promise<LoginRecord | null> {
       const path = await filePath();
       const current = await readLogin(path);
-      if (current) return current;
+      if (current) {
+        if (!current.sessionId && !current.savedAt) {
+          await store.save(current.baseUrl, current.accessToken, { sessionId: randomUUID(), others: current.others });
+          return readLogin(path);
+        }
+        return current;
+      }
       if (directory) return null;
       const legacy = await readLogin(join(dirname(dirname(path)), LEGACY_STORAGE_DIR_NAME, STORAGE_FILE_NAME));
       if (!legacy) return null;
-      await store.save(legacy.baseUrl, legacy.accessToken).catch(() => {});
-      return legacy;
+      await store.save(legacy.baseUrl, legacy.accessToken);
+      return readLogin(path);
     },
 
     async clear() {
+      if (!directory) await removeLegacy(await filePath());
       try {
         await unlink(await filePath());
       } catch (error) {
         if (!hasErrorCode(error) || error.code !== 'ENOENT') throw error;
-      }
-      if (!directory) {
-        const path = await filePath();
-        await unlink(join(dirname(dirname(path)), LEGACY_STORAGE_DIR_NAME, STORAGE_FILE_NAME)).catch(() => {});
       }
     },
   };
