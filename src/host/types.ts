@@ -42,11 +42,13 @@ export interface LoginRecord {
   savedAt?: string;
   sessionId?: string;
   label?: string;
+  accountId?: string;
+  alias?: string;
   others?: LoginRecord[];
 }
 
 export interface LoginStore {
-  save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'others'>): Promise<void>;
+  save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'accountId' | 'alias' | 'others'>): Promise<void>;
   load(): Promise<LoginRecord | null>;
   clear(): Promise<void>;
 }

@@ -1,8 +1,9 @@
 import { currency, formatPercent, formatQuota, roleLabel } from './runtime.js';
 import type { CardProps, ClientRuntime } from './runtime.js';
 
-export function createOverviewPage({ h, t }: ClientRuntime) {
+export function createOverviewPage({ React, h, t }: ClientRuntime) {
   return function OverviewPage({ data }: CardProps) {
+    const [hidden, hide] = React.useState(false);
     const { account, platform, fetchedAt } = data;
     const remaining = Number(account.quota) || 0;
     const used = Number(account.used_quota) || 0;
@@ -29,6 +30,9 @@ export function createOverviewPage({ h, t }: ClientRuntime) {
       h('div', { key: 'head', className: 'mat-card-head' }, [
         h('div', { key: 'title', className: 'mat-card-title' }, t('accountPlatform')),
         h('div', { key: 'badges', className: 'mat-badges' }, [
+          h('button', { key: 'privacy', className: 'mat-btn mat-btn-sm', onClick: () => hide(!hidden) },
+            t(hidden ? 'showMoney' : 'hideMoney')),
+          !hidden && total > 0 && remainingPercentage <= 10 ? h('span', { key: 'low', className: 'mat-badge mat-badge-warn' }, t('lowQuota')) : null,
           h('span', { key: 'status', className: `mat-badge ${statusActive ? 'mat-badge-ok' : 'mat-badge-warn'}` },
             statusActive ? t('enabled') : t('disabled')),
           h('span', { key: 'currency', className: 'mat-badge' }, `${unit.code} ${unit.symbol}`),
@@ -37,11 +41,11 @@ export function createOverviewPage({ h, t }: ClientRuntime) {
       h('div', { key: 'metrics', className: 'mat-metrics' }, [
         h('div', { key: 'balance', className: 'mat-metric mat-metric-balance' }, [
           h('div', { key: 'label', className: 'mat-metric-label' }, t('balance')),
-          h('div', { key: 'value', className: 'mat-metric-value' }, formatQuota(remaining, platform)),
+          h('div', { key: 'value', className: 'mat-metric-value' }, hidden ? '••••' : formatQuota(remaining, platform)),
         ]),
         h('div', { key: 'used', className: 'mat-metric' }, [
           h('div', { key: 'label', className: 'mat-metric-label' }, t('usedQuota')),
-          h('div', { key: 'value', className: 'mat-metric-value' }, formatQuota(used, platform)),
+          h('div', { key: 'value', className: 'mat-metric-value' }, hidden ? '••••' : formatQuota(used, platform)),
         ]),
         h('div', { key: 'requests', className: 'mat-metric' }, [
           h('div', { key: 'label', className: 'mat-metric-label' }, t('requests')),
@@ -62,7 +66,7 @@ export function createOverviewPage({ h, t }: ClientRuntime) {
         'aria-valuemax': 100,
         'aria-valuenow': Math.round(remainingPercentage),
         'aria-valuetext': t('usageRemainingPercent', { percent: formatPercent(remainingPercentage) }),
-        title: t('rawQuota', {
+        title: hidden ? undefined : t('rawQuota', {
           quota: formatQuota(remaining, platform),
           used: formatQuota(used, platform),
         }),

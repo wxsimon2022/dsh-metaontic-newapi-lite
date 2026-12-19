@@ -91,12 +91,20 @@ export async function createTopup(options: CreateTopupOptions): Promise<TopupPay
   };
 }
 
-export async function checkTopup(options: QueryOptions, order: string) {
-  if (!order || order.length > 128) throw new QueryError('INVALID_REQUEST', '订单号无效。');
+export async function topupHistory(options: QueryOptions) {
   const upstream = upstreamOptions(options);
   const result = unwrap(await readJson(endpoint(upstream.baseUrl, 'api/user/topup/self?p=1&page_size=20'), upstream));
-  const items = isRecord(result) ? result.items : null;
-  if (!Array.isArray(items)) return { paid: null };
-  const match = items.find(item => isRecord(item) && item.trade_no === order);
+  if (!isRecord(result) || !Array.isArray(result.items)) throw new QueryError('INVALID_RESPONSE', '充值记录不可用。', 502);
+  return result.items.slice(0, 20).filter(isRecord).map(item => ({
+    order: typeof item.trade_no === 'string' ? item.trade_no.slice(0, 128) : '',
+    at: Number(item.create_time) || 0,
+    money: Number(item.money) || 0,
+    status: ['success', 'pending', 'failed', 'expired'].includes(String(item.status)) ? String(item.status) : 'unknown',
+  }));
+}
+
+export async function checkTopup(options: QueryOptions, order: string) {
+  if (!order || order.length > 128) throw new QueryError('INVALID_REQUEST', '订单号无效。');
+  const match = (await topupHistory(options)).find(item => item.order === order);
   return { paid: match ? match.status === 'success' : null };
 }

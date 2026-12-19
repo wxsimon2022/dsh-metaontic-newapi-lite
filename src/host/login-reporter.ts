@@ -88,10 +88,6 @@ export function createLoginReporter(
     } catch { /* reporting must never break login or expose request details */ }
   }
   return {
-    async enabled() {
-      await load();
-      return state!.enabled;
-    },
     async configure(enabled) {
       await load();
       if (state!.enabled === enabled) return;

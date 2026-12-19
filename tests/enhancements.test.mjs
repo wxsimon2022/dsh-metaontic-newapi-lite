@@ -82,13 +82,90 @@ test('only the matching paid order confirms payment', async () => {
   assert.deepEqual(await checkTopup(options, 'absent'), { paid: null });
 });
 
-test('statistics preference survives session refresh and sign-out', async () => {
-  let enabled = false;
-  const reporter = { enabled: async () => enabled, configure: async value => { enabled = value; }, report: async () => {} };
+test('session responses omit statistics and reject legacy preference writes', async () => {
+  const reporter = { configure: async () => assert.fail(), report: async () => {} };
   const handler = createSessionHandler({ reporter });
-  for (const value of [true, false]) {
-    await handler(makeRequest('POST', null, { enabled: value }));
-    await handler(makeRequest('DELETE'));
-    assert.equal((await (await handler(makeRequest('GET'))).json()).data.statistics, value);
-  }
+  assert.equal((await handler(makeRequest('POST', null, { enabled: true }))).status, 400);
+  assert.equal('statistics' in (await (await handler(makeRequest('GET'))).json()).data, false);
+});
+
+test('merging by account ID preserves aliases, rejects racing writes and supports individual logout', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'switch-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLoginStore({ directory });
+  let id = 1;
+  const login = createQueryHandler({ store, query: async () => ({ baseUrl, account: { id }, platform: {} }) });
+  const add = async () => (await login(makeRequest('POST', null, { accessToken: randomUUID() }))).json();
+  await add();
+  id = 2;
+  const second = await add();
+  assert.equal(second.data.accounts.length, 1);
+  const session = createSessionHandler({ store });
+  const rename = alias => session(makeRequest('POST', second.data.sessionId, { action: 'rename', alias }));
+  const results = await Promise.all([rename('A'), rename('B')]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  const merged = await add();
+  assert.equal(merged.data.accounts.length, 1);
+  assert.ok(['A', 'B'].includes(merged.data.alias));
+  const leave = await session(makeRequest('POST', merged.data.sessionId, { action: 'leave' }));
+  assert.equal(leave.status, 200);
+  assert.equal((await store.load()).accountId, '1');
+  id = 3;
+  const third = await add();
+  const removed = await session(makeRequest('POST', third.data.sessionId, { action: 'remove', index: 0 }));
+  assert.deepEqual((await removed.json()).data.accounts, []);
+});
+
+test('key mutations preserve IP and group restrictions, never forward secrets and stop on incomplete data', async () => {
+  const { editApiKey } = await import('../dist/host/api-keys.js');
+  const current = {
+    id: 3, name: 'test', remain_quota: 42, expired_time: -1, unlimited_quota: false, group: 'auto',
+    model_limits_enabled: true, model_limits: 'a', allow_ips: '127.0.0.1', cross_group_retry: true,
+  };
+  let body;
+  const options = { baseUrl, accessToken: randomUUID(), id: 3, changes: { models: 'b,c', name: 'edited' },
+    fetchImpl: async (_, init) => {
+      if (init.method === 'PUT') body = JSON.parse(init.body);
+      return Response.json({ success: true, data: { ...current, key: randomUUID() } });
+    } };
+  await editApiKey(options);
+  assert.deepEqual(body, { ...current, name: 'edited', model_limits: 'b,c' });
+  delete current.allow_ips;
+  await assert.rejects(editApiKey(options), { code: 'INVALID_RESPONSE' });
+});
+
+test('keys fetch later pages once, skipping duplicate ids', async () => {
+  const { listApiKeys } = await import('../dist/host/api-keys.js');
+  const result = await listApiKeys({ baseUrl, accessToken: randomUUID(), fetchImpl: async url => {
+    const page = new URL(url).searchParams.get('p');
+    return Response.json({ data: page ? { total: 2, items: page === '1' ? [{ id: 1 }] : [{ id: 1 }, { id: 2 }] } : {} });
+  } });
+  assert.deepEqual(result.keys.map(key => key.id), [1, 2]);
+});
+
+test('pricing supports vendors, valid group rates and more than 100 models', async () => {
+  const { listModels } = await import('../dist/host/models.js');
+  const result = await listModels({ baseUrl, accessToken: randomUUID(), fetchImpl: async () => Response.json({
+    vendors: [{ id: 2, name: 'Example' }], group_ratio: { a: 0.75, b: -1, unused: 8 },
+    data: Array.from({ length: 120 }, (_, i) => ({ model_name: String(i), vendor_id: 2, quota_type: 1, enable_groups: ['a', 'b'] })),
+  }) });
+  assert.equal(result.models.length, 120);
+  assert.equal(result.models[0].vendor, 'Example');
+  assert.equal(result.models[0].billing, 'call');
+  assert.deepEqual({ ...result.rates }, { a: 0.75 });
+});
+
+test('30 day totals and key-name log filters restrict returned data', async () => {
+  const now = new Date();
+  const options = { baseUrl, accessToken: randomUUID(), fetchImpl: async url => Response.json({
+    data: url.includes('log/self') ? { items: [{ token_name: 'test', model_name: 'a' }, { token_name: 'other' }] }
+      : [{ created_at: Math.floor(+now / 1000), token_used: 8, quota: 12, model_name: 'm' }],
+  }) };
+  const result = await activity(options, now, 30);
+  assert.equal(result.days.length, 30);
+  assert.deepEqual(result.models, [['m', 12]]);
+  assert.equal(result.tokens, 8);
+  const usage = await activity(options, now, 7, 'test');
+  assert.equal(usage.days, null);
+  assert.deepEqual(usage.logs.map(row => row.model), ['a']);
 });

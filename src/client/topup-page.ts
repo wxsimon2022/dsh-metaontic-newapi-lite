@@ -14,7 +14,7 @@ import type {
 } from './runtime.js';
 
 export function createTopupPage({ React, h, t }: ClientRuntime) {
-  return function TopupPage({ data, onBalance }: CardProps) {
+  return function TopupPage({ data, state, onBalance }: CardProps) {
     const [config, setConfig] = React.useState<TopupConfig | null>(null);
     const [loading, setLoading] = React.useState<boolean>(true);
     const [error, setError] = React.useState<string>('');
@@ -22,7 +22,10 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
     const [amount, setAmount] = React.useState<string>('');
     const [paymentMethod, setPaymentMethod] = React.useState<string>('');
     const [creating, setCreating] = React.useState<boolean>(false);
-    const [payment, setPayment] = React.useState<TopupPaymentResult | null>(null);
+    const [payment, setPayment] = React.useState<TopupPaymentResult | null>(state?.topup ?? null);
+    React.useEffect(() => {
+      if (state) state.topup = payment;
+    }, [payment]);
     const methods = Array.isArray(config?.paymentMethods) ? config.paymentMethods : [];
     const amountOptions = Array.isArray(config?.amountOptions) ? config.amountOptions : [];
     const minTopup = Number(config?.minTopup) || 1;
@@ -65,7 +68,20 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
       node?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }, [payment?.payUrl]);
 
-    usePaymentCheck(React, payment?.payUrl, async isCurrent => {
+    const [orders, setOrders] = React.useState<{ order: string; at: number; money: number; status: string }[] | null>(null);
+    const [reading, setReading] = React.useState(false);
+    const confirmed = payment?.confirmed === true;
+    async function history() {
+      setReading(true);
+      setError('');
+      try {
+        const { response, payload } = await request<{ data: typeof orders }>(TOPUP_PATH + '?history=1', {}, data, t);
+        if (!response.ok || !Array.isArray(payload.data)) throw new Error(t('requestFailed'));
+        setOrders(payload.data);
+      } catch { setError(t('requestFailed')); }
+      finally { setReading(false); }
+    }
+    const poll = usePaymentCheck(React, payment?.payUrl, async isCurrent => {
       let paid: boolean | null = null;
       if (payment?.outTradeNo) {
         try {
@@ -75,7 +91,10 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
         } catch { /* Some platforms only expose account balances. */ }
       }
       if (paid === false || !isCurrent()) return false;
-      if (paid) setNotice(t('orderPaid'));
+      if (paid) {
+        setPayment(old => old ? { ...old, confirmed: true } : null);
+        setNotice(t('orderPaid'));
+      }
       const { response, payload } = await request<SessionPayload>(SESSION_PATH, { method: 'GET' }, data, t);
       if (!isCurrent() || !response.ok || !payload.data?.authenticated) return false;
       const quota = Number(payload.data.account.quota);
@@ -89,7 +108,7 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
 
     async function submit(event?: FormEventLike): Promise<void> {
       event?.preventDefault?.();
-      if (creating || !config) return;
+      if (creating || payment || !config) return;
       const value = Number(amount);
       if (!Number.isSafeInteger(value) || value <= 0) {
         setError(t('topupAmountInvalid'));
@@ -116,6 +135,7 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
         if (!response.ok || !payload?.ok || !payload.data?.payUrl) {
           throw new Error(payload?.error?.message || t('topupCreateFailed'));
         }
+        setOrders(null);
         setPayment(payload.data);
         setNotice(t('topupCreated'));
       } catch (failure) {
@@ -211,7 +231,9 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
       ]) : null,
       h('div', { key: 'actions', className: 'mat-pay-actions' }, [
         h('button', { key: 'again', type: 'button', className: 'mat-btn', onClick: restart }, t('topupAgain')),
-        h('a', {
+        !confirmed && poll.ended ? h('span', { key: 'ended' }, t('checkEnded')) : null,
+        !confirmed ? h('button', { key: 'retry', className: 'mat-btn', disabled: poll.checking, onClick: poll.retry }, t('checkOrder')) : null,
+        confirmed ? h('strong', { key: 'done', className: 'mat-badge mat-badge-ok' }, t('paid')) : h('a', {
           key: 'open',
           className: 'mat-btn mat-btn-primary',
           href: payment.payUrl,
@@ -237,7 +259,7 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
         }, loading ? t('apiKeyRefreshing') : t('apiKeyRefresh')),
       ]),
       loading
-        ? h('p', { key: 'loading', className: 'mat-hint' }, t('topupLoading'))
+        ? h('p', { key: 'loading', className: 'mat-hint mat-skeleton' }, t('topupLoading'))
         : config
         ? h(React.Fragment, null, [
           h('div', { key: 'status', className: 'mat-topup-status' }, [
@@ -253,6 +275,14 @@ export function createTopupPage({ React, h, t }: ClientRuntime) {
             : paymentPanel || form,
         ])
         : null,
+      h('div', { key: 'orders', className: 'mat-history' }, [
+        h('button', { key: 'history', className: 'mat-btn mat-btn-sm', onClick: history, disabled: reading }, t('orders')),
+        orders?.length === 0 ? t('empty') : null,
+        ...(orders || []).map((item, index) => h('div', { key: index }, [
+          item.at ? new Date(item.at * 1000).toLocaleString() : '', item.order,
+          payUnit.symbol + formatNumber(item.money), t('order_' + item.status),
+        ].join(' · '))),
+      ]),
       error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginTop: 12 } }, error) : null,
       notice ? h('div', { key: 'notice', className: 'mat-notice', role: 'status', style: { marginTop: 12 } }, notice) : null,
     ]);

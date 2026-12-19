@@ -2,10 +2,12 @@ import { isRecord, QueryError } from './errors.js';
 import { endpoint, readJson, unwrap, upstreamOptions } from './http.js';
 import type { QueryOptions } from './types.js';
 
-const MAX_MODELS = 100;
+const MAX_MODELS = 5000;
 const MAX_GROUPS = 40;
 
 export interface ModelInfo {
+  vendor?: string;
+  billing?: 'call' | 'tokens' | 'other';
   name: string;
   description: string;
   tags: string[];
@@ -18,6 +20,7 @@ export interface ModelInfo {
 }
 
 export interface ModelCatalog {
+  rates?: Record<string, number>;
   models: ModelInfo[];
   groups: string[];
 }
@@ -48,6 +51,7 @@ function tagList(value: unknown): string[] {
 }
 
 function finiteNumber(value: unknown): number | null {
+  if (value === null || value === '' || typeof value === 'boolean') return null;
   const number = Number(value);
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
@@ -77,12 +81,25 @@ export async function listModels(options: QueryOptions = {}): Promise<ModelCatal
     throw new QueryError('INVALID_RESPONSE', '平台返回的模型列表不完整。', 502);
   }
 
+  const vendors = new Map<string, string>();
+  if (isRecord(payload) && Array.isArray(payload.vendors)) {
+    for (const item of payload.vendors) {
+      if (isRecord(item) && item.id != null) vendors.set(String(item.id), cleanText(item.name, 64));
+    }
+  }
   const groups = new Set<string>();
   const models: ModelInfo[] = [];
   const seen = new Set<string>();
   for (const item of data) {
     const model = mapModel(item);
     if (!model || seen.has(model.name)) continue;
+    if (isRecord(item)) {
+      const vendor = vendors.get(String(item.vendor_id));
+      if (vendor) model.vendor = vendor;
+      if (item.quota_type != null) {
+        model.billing = item.quota_type === 1 ? 'call' : item.quota_type === 0 ? 'tokens' : 'other';
+      }
+    }
     seen.add(model.name);
     models.push(model);
     for (const group of model.groups) groups.add(group);
@@ -90,7 +107,15 @@ export async function listModels(options: QueryOptions = {}): Promise<ModelCatal
   }
 
   models.sort((left, right) => left.name.localeCompare(right.name, 'en'));
+  const rates: Record<string, number> = Object.create(null);
+  if (isRecord(payload) && isRecord(payload.group_ratio)) {
+    for (const key of groups) {
+      const rate = finiteNumber(payload.group_ratio[key]);
+      if (rate !== null) rates[key] = rate;
+    }
+  }
   return {
+    rates,
     models,
     groups: [...groups].sort((left, right) => left.localeCompare(right, 'en')),
   };

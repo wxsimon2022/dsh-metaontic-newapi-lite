@@ -1,9 +1,11 @@
+import { createActivity } from './activity.js';
 import { request } from './request.js';
 import { API_KEYS_PATH } from './constants.js';
 import {
   apiKeyExpiryLabel,
   apiKeyStatusLabel,
   apiKeyStatusTone,
+  currency,
   displayQuotaToUnits,
   expiryTimeFromDays,
   formatQuota,
@@ -23,11 +25,27 @@ import type {
 } from './runtime.js';
 
 export function createApiKeysPage({ React, h, t }: ClientRuntime) {
-  return function ApiKeysPage({ data }: CardProps) {
+  const History = createActivity({ React, h, t });
+  return function ApiKeysPage({ data, state }: CardProps) {
+    const [historyId, setHistoryId] = React.useState<number | null>(null);
+    const [editing, setEditing] = React.useState<ApiKeyInfo | null>(null);
+    const [limits, setLimits] = React.useState('');
+    const [search, setSearch] = React.useState(state?.query ?? '');
+    const [filter, setFilter] = React.useState(state?.filter ?? '');
+    const [page, setPage] = React.useState(state?.page ?? 0);
+    const [total, setTotal] = React.useState(0);
     const [keys, setKeys] = React.useState<ApiKeyInfo[]>([]);
     const [loading, setLoading] = React.useState<boolean>(true);
     const [error, setError] = React.useState<string>('');
     const [notice, setNotice] = React.useState<string>('');
+    React.useEffect(() => {
+      if (state) Object.assign(state, { query: search, filter, page });
+    }, [search, filter, page]);
+    React.useEffect(() => {
+      if (!notice) return;
+      const timer = setTimeout(() => setNotice(''), 2500);
+      return () => clearTimeout(timer);
+    }, [notice]);
     const [copyToast, setCopyToast] = React.useState<number>(0);
     React.useEffect(() => {
       if (!copyToast) return;
@@ -77,6 +95,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
           throw new Error(payload?.error?.message || t('apiKeyLoadFailed'));
         }
         const nextGroups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
+        setTotal(payload.data?.total || 0);
         setKeys(Array.isArray(payload.data?.keys) ? payload.data.keys : []);
         setGroups(nextGroups);
         setGroup(previous => previous && nextGroups.some(item => item.name === previous) ? previous : preferredGroup(nextGroups));
@@ -99,7 +118,22 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       return () => { document.body.style.overflow = previous; };
     }, [createOpen]);
 
+    function edit(key: ApiKeyInfo) {
+      setEditing(key);
+      setName(key.name || '');
+      setGroup(key.group || '');
+      setUnlimited(!!key.unlimited_quota);
+      setQuota(String(Number(key.remain_quota || 0) * currency(data.platform).rate / (Number(data.platform.quota_per_unit) || 500000)));
+      setExpiryDays('');
+      setLimits(key.model_limits_enabled ? key.model_limits || '' : '');
+      setError('');
+      setCreateOpen(true);
+      setRevealed({});
+    }
+
     function resetCreateForm(): void {
+      setEditing(null);
+      setLimits('');
       setName('');
       setUnlimited(true);
       setQuota('');
@@ -124,6 +158,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
 
     async function createKey(event?: FormEventLike): Promise<void> {
       event?.preventDefault?.();
+      if (creating) return;
       const keyName = name.trim();
       if (!keyName) {
         setError(t('apiKeyNameRequired'));
@@ -132,7 +167,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
       let remainQuota = 0;
       if (!unlimited) {
         const units = displayQuotaToUnits(quota, data.platform);
-        if (units === null) {
+        if (!quota.trim() || units === null) {
           setError(t('apiKeyQuotaInvalid'));
           return;
         }
@@ -143,14 +178,25 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
         setError(t('apiKeyExpiryInvalid'));
         return;
       }
+      const changeLimits = editing && limits !== (editing.model_limits_enabled ? editing.model_limits || '' : '');
+      if (changeLimits && !limits.trim() && !window.confirm(t('clearLimits'))) return;
       setCreating(true);
       setError('');
       setNotice('');
       try {
         const { response, payload } = await request<ApiKeyActionPayload>(API_KEYS_PATH, {
-          method: 'POST',
+          method: editing ? 'PATCH' : 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
+          body: JSON.stringify(editing ? {
+            id: editing.id,
+            changes: {
+              ...(keyName !== editing.name ? { name: keyName } : {}),
+              ...(expiryDays ? { expiredTime } : {}),
+              ...(changeLimits ? { models: limits, clearLimits: !limits.trim() } : {}),
+              ...(unlimited !== !!editing.unlimited_quota || (!unlimited && remainQuota !== Number(editing.remain_quota))
+                ? { unlimitedQuota: unlimited, remainQuota } : {}),
+            },
+          } : {
             name: keyName,
             unlimitedQuota: unlimited,
             remainQuota,
@@ -163,7 +209,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
         }
         setCreateOpen(false);
         resetCreateForm();
-        setNotice(t('apiKeyCreated'));
+        setNotice(t(editing ? 'savedEdit' : 'apiKeyCreated'));
         await loadKeys(false);
       } catch (failure) {
         setError(failure instanceof Error && failure.message ? failure.message : t('apiKeyActionFailed'));
@@ -297,8 +343,8 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
         }, [
           h('div', { key: 'head', className: 'mat-modal-head' }, [
             h('div', { key: 'copy', className: 'mat-modal-copy' }, [
-              h('div', { key: 'title', id: 'mat-key-dialog-title', className: 'mat-modal-title' }, t('apiKeyNew')),
-              h('div', { key: 'hint', className: 'mat-hint' }, t('apiKeyCreateHint')),
+              h('div', { key: 'title', id: 'mat-key-dialog-title', className: 'mat-modal-title' }, t(editing ? 'editKey' : 'apiKeyNew')),
+              h('div', { key: 'hint', className: 'mat-hint' }, t(editing ? 'editHint' : 'apiKeyCreateHint')),
             ]),
             h('button', {
               key: 'close',
@@ -331,7 +377,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
               className: 'mat-input',
               type: 'number',
               min: 0,
-              step: 0.01,
+              step: 'any',
               value: quota,
               onChange: (event: ChangeEventLike) => setQuota(event.target.value),
               placeholder: t('apiKeyQuotaPlaceholder'),
@@ -353,7 +399,11 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
             }),
             h('span', { key: 'hint', className: 'mat-hint' }, t('apiKeyNeverExpiresHint')),
           ]),
-          h('label', { key: 'group', className: 'mat-field mat-modal-wide' }, [
+          editing ? h('label', { key: 'limits', className: 'mat-field mat-modal-wide' }, [
+            t('modelsAllowed'),
+            h('input', { key: 'list', className: 'mat-input', value: limits, disabled: creating,
+              onChange: (event: ChangeEventLike) => setLimits(event.target.value) }),
+          ]) : h('label', { key: 'group', className: 'mat-field mat-modal-wide' }, [
             h('span', { key: 'label', className: 'mat-label' }, t('apiKeyGroup')),
             h('select', {
               key: 'select',
@@ -376,20 +426,28 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
             }),
             h('span', { key: 'label' }, t('apiKeyUnlimited')),
           ]),
+          error ? h('div', { key: 'edit-error', className: 'mat-error mat-modal-wide', role: 'alert' }, error) : null,
           h('div', { key: 'actions', className: 'mat-key-create-actions' }, [
             h('button', { key: 'cancel', type: 'button', className: 'mat-btn mat-btn-sm', onClick: closeCreate, disabled: creating }, t('apiKeyCancel')),
             h('button', { key: 'submit', type: 'submit', className: 'mat-btn mat-btn-primary mat-btn-sm', disabled: creating },
-              creating ? t('apiKeyCreating') : t('apiKeyCreate')),
+              creating ? t('refreshing') : t(editing ? 'saveEdit' : 'apiKeyCreate')),
           ]),
         ]),
       ])
       : null;
 
+    const filtered = keys.filter(item => {
+      const expiry = Number(item.expired_time);
+      const status = expiry > 0 && expiry <= Date.now() / 1000 ? 3 : Number(item.status);
+      return (!filter || status === Number(filter)) && (item.name || '').toLowerCase().includes(search.toLowerCase().trim());
+    });
+    const last = Math.max(0, Math.ceil(filtered.length / 10) - 1);
+    const current = Math.min(page, last);
     const keyList = loading && keys.length === 0
-      ? h('p', { key: 'loading', className: 'mat-hint' }, t('apiKeyRefreshing'))
-      : keys.length === 0
+      ? h('p', { key: 'loading', className: 'mat-hint mat-skeleton' }, t('apiKeyRefreshing'))
+      : filtered.length === 0
       ? h('p', { key: 'empty', className: 'mat-hint' }, t('apiKeyNone'))
-      : h('div', { key: 'list', className: 'mat-key-list' }, keys.map(apiKey => {
+      : h('div', { key: 'list', className: 'mat-key-list' }, filtered.slice(current * 10, current * 10 + 10).map(apiKey => {
         const id = Number(apiKey.id);
         const keyText = revealed[String(id)];
         const expiry = Number(apiKey.expired_time);
@@ -427,6 +485,14 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
           ]),
           h('div', { key: 'actions', className: 'mat-key-actions' }, [
             h('button', {
+              key: 'logs', type: 'button', className: 'mat-btn mat-btn-sm', disabled: !apiKey.name,
+              onClick: () => setHistoryId(historyId === id ? null : id),
+            }, t('keyHistory')),
+            h('button', {
+              key: 'edit', type: 'button', className: 'mat-btn mat-btn-sm', disabled: busyId !== null,
+              onClick: () => edit(apiKey),
+            }, t('editKey')),
+            h('button', {
               key: 'reveal',
               type: 'button',
               className: 'mat-btn mat-btn-sm',
@@ -455,6 +521,7 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
               disabled: busyId === id,
             }, t('apiKeyDelete')),
           ]),
+          historyId === id ? h(History, { key: 'history', data, keyName: apiKey.name }) : null,
         ]);
       }));
 
@@ -488,13 +555,26 @@ export function createApiKeysPage({ React, h, t }: ClientRuntime) {
           }, createOpen ? t('apiKeyCancel') : t('apiKeyNew')),
         ]),
       ]),
-      error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginBottom: 10 } }, error) : null,
-      notice ? h('div', { key: 'notice', className: 'mat-notice', role: 'status', style: { marginBottom: 10 } }, notice) : null,
+      error && !createOpen ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginBottom: 10 } }, error) : null,
+      notice ? h('div', { key: 'notice', className: 'mat-toast', role: 'status', style: { marginBottom: 10 } }, notice) : null,
       h('div', { key: 'list-head', className: 'mat-key-list-head' }, [
         h('div', { key: 'title', className: 'mat-card-title' }, t('apiKeyListTitle', { count: keys.length })),
         h('span', { key: 'count', className: 'mat-badge' }, String(keys.length)),
       ]),
+      h('div', { key: 'filters', className: 'mat-tools' }, [
+        h('input', { key: 'search', className: 'mat-input', type: 'search', value: search, placeholder: t('searchKeys'),
+          onChange: (e: ChangeEventLike) => { setSearch(e.target.value); setPage(0); setRevealed({}); } }),
+        ...['', '1', '2', '3', '4'].map(value => h('button', { key: 'status' + value, className: 'mat-btn mat-btn-sm',
+          'aria-pressed': filter === value, onClick: () => { setFilter(value); setPage(0); setRevealed({}); },
+        }, value ? apiKeyStatusLabel(t, Number(value)) : t('allKeys'))),
+      ]),
+      total > keys.length ? h('p', { key: 'partial', className: 'mat-hint' }, t('partialKeys', { count: total })) : null,
       keyList,
+      last > 0 ? h('div', { key: 'pages', className: 'mat-tools' }, [
+        h('button', { key: 'prev', className: 'mat-btn', disabled: !current, onClick: () => { setPage(current - 1); setRevealed({}); } }, '‹'),
+        (current + 1) + ' / ' + (last + 1),
+        h('button', { key: 'next', className: 'mat-btn', disabled: current >= last, onClick: () => { setPage(current + 1); setRevealed({}); } }, '›'),
+      ]) : null,
       copyToast ? h('div', { key: 'copy-toast', className: 'mat-toast', role: 'status', 'aria-live': 'polite' }, t('apiKeyCopied')) : null,
       createForm,
     ]);

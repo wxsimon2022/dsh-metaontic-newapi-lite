@@ -72,7 +72,7 @@ function statusTone(status: unknown): string {
 }
 
 export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
-  return function SubscriptionPage({ data }: CardProps) {
+  return function SubscriptionPage({ data, state }: CardProps) {
     const [config, setConfig] = React.useState<SubscriptionConfig | null>(null);
     const [loading, setLoading] = React.useState<boolean>(true);
     const [error, setError] = React.useState<string>('');
@@ -80,7 +80,10 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
     const [selectedPlanId, setSelectedPlanId] = React.useState<number | null>(null);
     const [paymentMethod, setPaymentMethod] = React.useState<string>('');
     const [creating, setCreating] = React.useState<boolean>(false);
-    const [payment, setPayment] = React.useState<SubscriptionPaymentResult | null>(null);
+    const [payment, setPayment] = React.useState<SubscriptionPaymentResult | null>(state?.subscription ?? null);
+    React.useEffect(() => {
+      if (state) state.subscription = payment;
+    }, [payment]);
 
     async function loadConfig(showLoading = true): Promise<void> {
       if (showLoading) setLoading(true);
@@ -107,20 +110,22 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
       void loadConfig();
     }, [data.baseUrl]);
 
-    usePaymentCheck(React, payment?.payUrl, async isCurrent => {
+    const poll = usePaymentCheck(React, payment?.payUrl, async isCurrent => {
       const { response, payload } = await request<SubscriptionConfigPayload>(SUBSCRIPTION_PATH, { method: 'GET' }, data, t);
       const next = payload.data?.subscriptions;
       if (!response.ok || !payload.ok || !next) return false;
-      const updated = next.some(item => item.planId === payment?.planId &&
-        !config?.subscriptions?.some(old => old.id === item.id && old.endTime === item.endTime));
+      const updated = next.some(item => item.status === 'active' && item.planId === payment?.planId &&
+        !payment?.baseline?.some(old => old.id === item.id && old.endTime === item.endTime));
       if (!isCurrent() || !updated) return false;
       setConfig(previous => ({ ...previous, subscriptions: next }));
+      setPayment(null);
       setNotice(t('subscriptionUpdated'));
       return true;
     });
 
     async function submit(event?: FormEventLike): Promise<void> {
       event?.preventDefault?.();
+      if (creating || payment?.payUrl) return;
       if (!selectedPlanId || !paymentMethod) {
         setError(t('subscriptionSelectRequired'));
         return;
@@ -138,7 +143,9 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
         if (!response.ok || !payload?.ok || !payload.data?.payUrl) {
           throw new Error(payload?.error?.message || t('subscriptionCreateFailed'));
         }
-        setPayment(payload.data);
+        setPayment({ ...payload.data, planId: selectedPlanId,
+          baseline: (config?.subscriptions || []).map(({ id, endTime }) => ({ id, endTime })),
+        });
         setNotice(t('subscriptionPaymentCreated'));
       } catch (failure) {
         setError(failure instanceof Error && failure.message ? failure.message : t('subscriptionCreateFailed'));
@@ -252,7 +259,7 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
             key: 'submit',
             type: 'submit',
             className: 'mat-btn mat-btn-primary',
-            disabled: creating || !selectedPlanId || !paymentMethod,
+            disabled: creating || !!payment?.payUrl || !selectedPlanId || !paymentMethod,
           }, creating ? t('subscriptionSubmitting') : t('subscriptionSubmit')),
         ]),
       ])
@@ -276,7 +283,7 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
         }, loading ? t('apiKeyRefreshing') : t('apiKeyRefresh')),
       ]),
       loading
-        ? h('p', { key: 'loading', className: 'mat-hint' }, t('subscriptionLoading'))
+        ? h('p', { key: 'loading', className: 'mat-hint mat-skeleton' }, t('subscriptionLoading'))
         : config
         ? h(React.Fragment, null, [
           h('div', { key: 'current-section', className: 'mat-sub-section' }, [
@@ -294,6 +301,9 @@ export function createSubscriptionPage({ React, h, t }: ClientRuntime) {
       error ? h('div', { key: 'error', className: 'mat-error', role: 'alert', style: { marginTop: 12 } }, error) : null,
       notice ? h('div', { key: 'notice', className: 'mat-notice', role: 'status', style: { marginTop: 12 } }, notice) : null,
       payment?.payUrl ? h('div', { key: 'payment', className: 'mat-pay-result' }, [
+        h('button', { key: 'reset', className: 'mat-btn', onClick: () => { setPayment(null); setNotice(''); } }, t('topupAgain')),
+        poll.ended ? h('p', { key: 'ended' }, t('checkEnded')) : null,
+        h('button', { key: 'retry', className: 'mat-btn', disabled: poll.checking, onClick: poll.retry }, t('checkOrder')),
         payment.payMoney ? h('div', { key: 'money', className: 'mat-pay-line' }, [
           h('span', { key: 'label' }, t('subscriptionPayMoney')),
           h('strong', { key: 'value' }, `${paymentCurrency().symbol}${payment.payMoney}`),

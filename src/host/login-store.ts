@@ -48,6 +48,8 @@ function parseLogin(text: string, nested = false): LoginRecord | null {
       baseUrl: normalizeBaseUrl(saved?.baseUrl),
       accessToken: normalizeAccessToken(saved?.accessToken),
       sessionId: typeof saved.sessionId === 'string' ? saved.sessionId : undefined,
+      accountId: typeof saved.accountId === 'string' ? saved.accountId : undefined,
+      alias: typeof saved.alias === 'string' ? saved.alias : undefined,
       label: typeof saved.label === 'string' ? saved.label : undefined,
       others: !nested && Array.isArray(saved.others)
         ? saved.others.map(item => parseLogin(JSON.stringify(item), true)).filter((item): item is LoginRecord => !!item)
@@ -93,7 +95,7 @@ export function createLoginStore({ ctx, directory, moduleUrl = import.meta.url }
   }
 
   const store: LoginStore = {
-    async save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'others'>): Promise<void> {
+    async save(baseUrl: unknown, accessToken: unknown, metadata?: Pick<LoginRecord, 'sessionId' | 'label' | 'accountId' | 'alias' | 'others'>): Promise<void> {
       const path = await filePath();
       const temporary = `${path}.${randomUUID()}.tmp`;
       const payload = JSON.stringify({

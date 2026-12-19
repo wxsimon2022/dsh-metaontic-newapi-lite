@@ -14,6 +14,7 @@ const API_KEY_FIELDS = [
   'unlimited_quota',
   'used_quota',
   'model_limits_enabled',
+  'model_limits',
   'group',
 ] as const;
 
@@ -136,7 +137,7 @@ async function listGroups(upstream: ReturnType<typeof upstreamOptions>): Promise
 export async function listApiKeys(options: QueryOptions = {}): Promise<{ keys: ApiKeyInfo[]; total: number; groups: ApiKeyGroup[] }> {
   const upstream = upstreamOptions(options);
   const [payload, groups] = await Promise.all([
-    readJson(endpoint(upstream.baseUrl, 'api/token/?p=0&size=100'), upstream),
+    readJson(endpoint(upstream.baseUrl, 'api/token/?p=1&page_size=100'), upstream),
     listGroups(upstream),
   ]);
   const data = unwrap(payload);
@@ -145,6 +146,20 @@ export async function listApiKeys(options: QueryOptions = {}): Promise<{ keys: A
   }
   const keys = data.items.map(mapApiKey).filter((key): key is ApiKeyInfo => key !== null);
   const total = Number(data.total);
+  const seen = new Set(keys.map(item => item.id));
+  for (let page = 2; keys.length < total && page <= 100; page++) {
+    const next = unwrap(await readJson(endpoint(upstream.baseUrl, `api/token/?p=${page}&page_size=100`), upstream));
+    if (!isRecord(next) || !Array.isArray(next.items)) break;
+    const before = keys.length;
+    for (const item of next.items) {
+      const key = mapApiKey(item);
+      if (key && !seen.has(key.id)) {
+        keys.push(key);
+        seen.add(key.id);
+      }
+    }
+    if (keys.length === before) break;
+  }
   return { keys, total: Number.isSafeInteger(total) && total >= 0 ? total : keys.length, groups };
 }
 
@@ -215,4 +230,40 @@ export async function revealApiKey(options: ApiKeyRevealOptions): Promise<{ id: 
     throw new QueryError('INVALID_RESPONSE', '平台返回的 API Key 无效。', 502);
   }
   return { id, key: normalizedKey };
+}
+
+export async function editApiKey(options: QueryOptions & { id: unknown; changes: unknown }) {
+  const upstream = upstreamOptions(options);
+  const id = apiKeyId(options.id);
+  const changes = options.changes;
+  if (!isRecord(changes)) throw new QueryError('INVALID_REQUEST', '请提供修改内容。');
+  const current = unwrap(await readJson(endpoint(upstream.baseUrl, `api/token/${id}`), upstream));
+  if (!isRecord(current) || Number(current.id) !== id || typeof current.model_limits_enabled !== 'boolean'
+    || typeof current.unlimited_quota !== 'boolean' || typeof current.model_limits !== 'string'
+    || typeof current.expired_time !== 'number' || typeof current.remain_quota !== 'number'
+    || !('allow_ips' in current) || typeof current.cross_group_retry !== 'boolean' || typeof current.group !== 'string') {
+    throw new QueryError('INVALID_RESPONSE', '平台未返回完整的权限配置，已取消修改。', 502);
+  }
+  const body: Record<string, unknown> = {
+    allow_ips: current.allow_ips,
+    ...pickFields(current, ['group', 'cross_group_retry', 'model_limits_enabled', 'model_limits']),
+    id, name: apiKeyName(changes.name ?? current.name),
+    expired_time: apiKeyExpiredTime(changes.expiredTime ?? current.expired_time),
+    unlimited_quota: current.unlimited_quota,
+    remain_quota: current.remain_quota,
+  };
+  if (typeof changes.unlimitedQuota === 'boolean') {
+    body.unlimited_quota = changes.unlimitedQuota;
+    body.remain_quota = changes.unlimitedQuota ? 0 : apiKeyQuota(changes.remainQuota);
+  }
+  if (typeof changes.models === 'string') {
+    const models = changes.models.split(',').map(item => item.trim()).filter(Boolean);
+    if (models.some(name => name.length > 120 || /\s/.test(name)) || (!models.length && changes.clearLimits !== true)) {
+      throw new QueryError('INVALID_REQUEST', '请确认模型范围。');
+    }
+    body.model_limits_enabled = models.length > 0;
+    body.model_limits = [...new Set(models)].join(',');
+  }
+  unwrap(await requestJson(endpoint(upstream.baseUrl, 'api/token/'), { ...upstream, method: 'PUT', body }));
+  return { id, updated: true };
 }

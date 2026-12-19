@@ -1,4 +1,14 @@
 export const PANEL_CSS = `
+  .mat-accounts{position:relative}
+  .mat-accounts summary{cursor:pointer;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+  .mat-account-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;display:grid;gap:6px;
+    min-width:210px;max-width:min(340px,78vw);max-height:50vh;overflow:auto;background:var(--mat-surface);
+    border:1px solid var(--mat-border);border-radius:12px;padding:10px;box-shadow:0 6px 26px #0002}
+  .mat-account-menu .mat-btn{white-space:normal;overflow-wrap:anywhere;height:auto}
+  .mat-selects{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin-top:10px}
+  .mat-tools .mat-btn[aria-pressed=true]{background:var(--mat-accent-fill);color:var(--mat-accent-ink)}
+  .mat-skeleton{padding:14px;min-height:54px;border-radius:10px;background:var(--mat-raised);margin:12px 0}
+  .mat-skeleton:after{content:'';display:block;height:8px;width:65%;background:var(--mat-border);border-radius:6px;margin-top:8px}
   .mat-tools,.mat-history>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0}
   .mat-history{margin:12px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
   .mat-history>div{border-bottom:1px solid var(--mat-border)}

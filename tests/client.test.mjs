@@ -209,6 +209,7 @@ test('shows the registration link only while the access token is empty', async (
   render();
   await new Promise(resolve => setImmediate(resolve));
   let nodes = render();
+  assert.equal(nodes.some(node => node.props?.children?.includes('statistics')), false);
   const registerLink = nodes.find(node => node.type === 'a' && node.props.href === 'https://ai.bileego.com/sign-up?aff=VzYr');
   assert.ok(registerLink);
   const inlineButton = nodes.find(node => node.type === 'button' && node.props.className === 'mat-btn mat-btn-register');
@@ -295,6 +296,7 @@ test('shows remaining quota with a matching progress width', async () => {
   render();
   await new Promise(resolve => setImmediate(resolve));
   const nodes = render();
+  assert.equal(nodes.some(node => node.props?.children?.includes('statistics')), false);
   const progress = nodes.find(node => node.props?.role === 'progressbar');
   const fill = nodes.find(node => String(node.props?.className || '').startsWith('mat-progress-bar'));
   const percentage = nodes.find(node => node.props?.className === 'mat-ratio-value');
@@ -310,6 +312,11 @@ test('shows remaining quota with a matching progress width', async () => {
   assert.match(fill.props.className, /mat-progress-danger/);
   assert.equal(Math.round(Number.parseFloat(fill.props.style.width) * 10) / 10, 1.4);
   assert.deepEqual(percentage?.props.children, ['剩余 1.4%']);
+  nodes.find(node => node.props?.children?.[0] === 'hideMoney').props.onClick();
+  const hidden = render();
+  assert.equal(hidden.filter(node => node.props?.children?.[0] === '••••').length, 2);
+  assert.equal(hidden.find(node => node.props?.role === 'progressbar').props.title, undefined);
+  assert.ok(nodes.some(node => node.props?.children?.[0] === 'lowQuota'));
   await nodes.find(node => node.props?.children?.[0] === 'logout').props.onClick();
   const afterFailure = render();
   assert.ok(afterFailure.some(node => node.props?.children?.[0] === 'logoutFailed'));
@@ -436,6 +443,16 @@ test('lists API keys masked and reveals one only on request', async () => {
   nodes = render();
 
   const listHeadIndex = nodes.findIndex(node => node.props?.className === 'mat-key-list-head');
+  const searchKeys = nodes.find(node => node.props?.placeholder === 'searchKeys');
+  searchKeys.props.onChange({ target: { value: 'no-match' } });
+  assert.equal(render().some(node => node.props?.className === 'mat-key-item'), false);
+  searchKeys.props.onChange({ target: { value: '' } });
+  nodes = render();
+  nodes.find(node => node.props?.children?.[0] === 'editKey' && node.type === 'button').props.onClick();
+  const editNodes = render();
+  assert.ok(editNodes.some(node => node.props?.value === 'dsh-desktop'));
+  editNodes.find(node => node.props?.['aria-label'] === 'apiKeyCancel').props.onClick();
+  nodes = render();
   const keyItemIndex = nodes.findIndex(node => node.props?.className === 'mat-key-item');
   assert.ok(listHeadIndex >= 0);
   assert.ok(keyItemIndex > listHeadIndex);
@@ -641,7 +658,9 @@ test('keeps recharge on the overview page and shows a signed payment link', asyn
   assert.equal(payLink?.props.rel, 'noopener noreferrer');
   render();
   await check();
-  assert.ok(render().some(node => node.props?.children?.[0] === 'orderPaid'));
+  const paid = render();
+  assert.ok(paid.some(node => node.props?.children?.[0] === 'orderPaid'));
+  assert.equal(paid.some(node => node.type === 'a' && node.props?.href === payLink.props.href), false);
 });
 
 test('shows subscriptions on their own page and creates a signed subscription link', async () => {
@@ -834,6 +853,7 @@ test('shows the model plaza and filters models by search and group', async () =>
         json: async () => ({
           ok: true,
           data: {
+            rates: { default: 0.5, vip: 0.25 },
             groups: ['default', 'vip'],
             models: [{
               name: 'deepseekv4pro',
@@ -877,7 +897,7 @@ test('shows the model plaza and filters models by search and group', async () =>
     locale: {
       register() {},
       bind() {
-        return key => key;
+        return (key, params) => key === 'perMillion' ? params.input + '/' + params.output : key;
       },
     },
     slots: {
@@ -909,6 +929,13 @@ test('shows the model plaza and filters models by search and group', async () =>
   assert.ok(nodes.some(node => node.props?.className === 'mat-card mat-models'));
   assert.ok(nodes.some(node => node.props?.children?.[0] === 'deepseekv4pro'));
   assert.ok(nodes.some(node => node.props?.children?.[0] === 'GLM-5.3'));
+  assert.ok(nodes.some(node => node.props?.children?.[0] === 'default · ¥273.75/¥273.75'));
+  const sort = nodes.find(node => node.props?.['aria-label'] === 'priceSort');
+  assert.ok(sort);
+  const vendor = nodes.find(node => node.props?.['aria-label'] === 'vendor');
+  vendor.props.onChange({ target: { value: 'DeepSeek' } });
+  assert.equal(render().filter(node => node.props?.className === 'mat-model-item').length, 1);
+  vendor.props.onChange({ target: { value: '' } });
   const priceBadges = nodes.filter(node => node.props?.className === 'mat-badge mat-model-price');
   assert.deepEqual(priceBadges.map(node => node.props.children[0]), ['modelsPrice']);
   assert.ok(nodes.some(node => node.props?.className === 'mat-model-desc' && node.props?.children?.[0] === 'DeepSeek V4 pro'));

@@ -282,7 +282,7 @@ test('lists API keys without returning full key material', async () => {
   });
 
   assert.equal(requests[0].path, '/api/token/');
-  assert.equal(requests[0].search, '?p=0&size=100');
+  assert.equal(requests[0].search, '?p=1&page_size=100');
   assert.equal(requests[0].method, 'GET');
   assert.equal(requests[0].authorization, 'Bearer saved-test-token');
   assert.equal(result.total, 1);

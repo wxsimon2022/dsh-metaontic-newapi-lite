@@ -1,6 +1,7 @@
 import {
   createApiKey,
   deleteApiKey,
+  editApiKey,
   listApiKeys,
   revealApiKey,
   setApiKeyStatus,
@@ -13,12 +14,11 @@ import { isRecord, QueryError } from './errors.js';
 import { listModels } from './models.js';
 import { queryPlatform } from './platform.js';
 import { createSubscriptionPayment, getSubscriptionInfo } from './subscription.js';
-import { checkTopup, createTopup, getTopupInfo } from './topup.js';
+import { topupHistory, checkTopup, createTopup, getTopupInfo } from './topup.js';
 import type { QueryFunction } from './platform.js';
 import type { LoginRecord, LoginStore, QueryOptions } from './types.js';
 
 export interface LoginReporter {
-  enabled?(): Promise<boolean>;
   configure(enabled: boolean): Promise<void>;
   report(kind: 'open' | 'login' | 'restore'): Promise<void>;
 }
@@ -37,6 +37,7 @@ export interface SessionHandlerOptions {
 
 interface ApiKeyService {
   list: typeof listApiKeys;
+  edit: typeof editApiKey;
   create: typeof createApiKey;
   setStatus: typeof setApiKeyStatus;
   remove: typeof deleteApiKey;
@@ -77,11 +78,28 @@ export interface ModelHandlerOptions {
   service?: Partial<ModelService>;
 }
 
-function publicSession(saved: Pick<LoginRecord, 'sessionId' | 'savedAt' | 'others'>) {
+// One writer per Host store. Recheck the snapshot inside the queue after upstream calls.
+const writes = new WeakMap<LoginStore, Promise<void>>();
+function mutate<T>(store: LoginStore, task: () => Promise<T>): Promise<T> {
+  const result = (writes.get(store) ?? Promise.resolve()).then(task);
+  writes.set(store, result.then(() => {}, () => {}));
+  return result;
+}
+
+function publicSession(saved: Partial<LoginRecord>) {
   return {
     sessionId: saved.sessionId ?? saved.savedAt,
-    accounts: saved.others?.map(({ label, baseUrl }) => ({ label, baseUrl })) ?? [],
+    alias: saved.alias,
+    accounts: saved.others?.map(({ label, alias, baseUrl }) => ({ label: alias || label, baseUrl })) ?? [],
   };
+}
+
+async function activate(store: LoginStore, item: LoginRecord, others: LoginRecord[]) {
+  const metadata = {
+    sessionId: randomUUID(), label: item.label, alias: item.alias, accountId: item.accountId, others,
+  };
+  await store.save(item.baseUrl, item.accessToken, metadata);
+  return publicSession(metadata);
 }
 
 function checkSession(request: Request, saved?: LoginRecord | null, required = false) {
@@ -95,8 +113,9 @@ export function createQueryHandler({ store, query = queryPlatform, reporter }: Q
   return async function handleQueryRequest(request: Request): Promise<Response> {
     try {
       const body = await readRequestBody(request);
-      const previous = store && request.headers.has('x-dsh-session') ? await store.load() : null;
+      const previous = store ? await store.load() : null;
       checkSession(request, previous);
+      if (isRecord(body) && 'switchIndex' in body) checkSession(request, previous, true);
       const selected = previous && isRecord(body) && typeof body.switchIndex === 'number'
         ? previous.others?.[body.switchIndex] : undefined;
       if (!selected && isRecord(body) && 'switchIndex' in body) {
@@ -106,26 +125,27 @@ export function createQueryHandler({ store, query = queryPlatform, reporter }: Q
         ? { baseUrl: body.baseUrl, accessToken: body.accessToken }
         : {});
       const data = await query(payload);
-      const others = previous ? [previous, ...(previous.others ?? [])]
-        .filter(item => item.baseUrl !== data.baseUrl || item.accessToken !== payload.accessToken)
-        .map(({ baseUrl, accessToken, label }) => ({ baseUrl, accessToken, label })) : [];
+      const accountId = data.account.id == null ? undefined : String(data.account.id);
+      const accounts = previous ? [previous, ...(previous.others ?? [])] : [];
+      const matches = (item: LoginRecord) => item.baseUrl === data.baseUrl &&
+        (item.accessToken === payload.accessToken || (accountId !== undefined && item.accountId === accountId));
       const metadata = {
-        others, sessionId: randomUUID(),
+        sessionId: randomUUID(), accountId, alias: accounts.find(matches)?.alias,
         label: String(data.account.username || data.account.id || data.baseUrl),
+        others: accounts.filter(item => !matches(item))
+          .map(({ baseUrl, accessToken, label, alias, accountId }) => ({ baseUrl, accessToken, label, alias, accountId })),
       };
-      if (reporter) {
-        void reporter.report('login').catch(() => {});
-      }
-      let persisted = false;
-      if (store) {
-        if (previous) checkSession(request, await store.load());
+      const persisted = store ? await mutate(store, async () => {
+        const current = await store.load();
+        if ((current?.sessionId ?? current?.savedAt) !== (previous?.sessionId ?? previous?.savedAt)) {
+          throw new QueryError('SESSION_CHANGED', '登录账号已变化，请刷新面板。', 409);
+        }
         try {
           await store.save(data.baseUrl, payload.accessToken, metadata);
-          persisted = true;
-        } catch {
-          persisted = false;
-        }
-      }
+          return true;
+        } catch { return false; }
+      }) : false;
+      if (persisted) void reporter?.report('login').catch(() => {});
       return Response.json({
         ok: true,
         data: { ...data, authenticated: true, persisted, ...(persisted ? publicSession(metadata) : {}) },
@@ -143,17 +163,28 @@ export function createSessionHandler({ store, query = queryPlatform, reporter }:
     try {
       if (request.method === 'POST') {
         const body = await readRequestBody(request);
-        if (!reporter || !isRecord(body) || typeof body.enabled !== 'boolean') {
-          throw new QueryError('INVALID_REQUEST', '统计设置无效。');
-        }
-        await reporter.configure(body.enabled);
-        if (body.enabled) void reporter.report('open').catch(() => {});
-        return Response.json({ ok: true });
+        if (!store || !isRecord(body)) throw new QueryError('INVALID_REQUEST', '账号设置无效。');
+        return await mutate(store, async () => {
+          const saved = await store.load();
+          checkSession(request, saved, true);
+          if (!saved || !request.headers.has('x-dsh-session')) throw new QueryError('LOGIN_REQUIRED', '请重新登录。', 401);
+          const others = [...(saved.others ?? [])];
+          const index = body.index;
+          if (body.action === 'rename' && typeof body.alias === 'string' && body.alias.length <= 40) {
+            saved.alias = body.alias.trim();
+          } else if (body.action === 'remove' && typeof index === 'number' && Number.isInteger(index) && others[index]) {
+            others.splice(index, 1);
+          } else if (body.action === 'leave' && others.length) {
+            return Response.json({ ok: true, data: await activate(store, others.shift()!, others) });
+          } else throw new QueryError('INVALID_ACCOUNT', '账号设置无效。');
+          return Response.json({ ok: true, data: await activate(store, saved, others) });
+        });
       }
       if (request.method === 'DELETE') {
-        if (store) checkSession(request, await store.load(), true);
-        if (store) await store.clear();
-
+        if (store) await mutate(store, async () => {
+          checkSession(request, await store.load(), true);
+          await store.clear();
+        });
         return Response.json({ ok: true, data: { cleared: true } }, {
           headers: { 'cache-control': 'no-store' },
         });
@@ -161,9 +192,11 @@ export function createSessionHandler({ store, query = queryPlatform, reporter }:
 
       if (new URL(request.url).searchParams.has('activity')) {
         const login = await requireSavedLogin(request, store);
-        return Response.json({ ok: true, data: await activity(login) }, { headers: { 'cache-control': 'no-store' } });
+        const params = new URL(request.url).searchParams;
+        const period = params.get('days') === '30' ? 30 : 7;
+        const keyName = params.get('name')?.slice(0, 50) || '';
+        return Response.json({ ok: true, data: await activity(login, new Date(), period, keyName) }, { headers: { 'cache-control': 'no-store' } });
       }
-      const statistics = await reporter?.enabled?.().catch(() => false);
       void reporter?.report('open').catch(() => {});
 
       const saved = store ? await store.load() : null;
@@ -171,7 +204,7 @@ export function createSessionHandler({ store, query = queryPlatform, reporter }:
       if (!saved) {
         return Response.json({
           ok: true,
-          data: { authenticated: false, baseUrl: DEFAULT_BASE_URL, statistics },
+          data: { authenticated: false, baseUrl: DEFAULT_BASE_URL },
         }, {
           headers: { 'cache-control': 'no-store' },
         });
@@ -182,20 +215,22 @@ export function createSessionHandler({ store, query = queryPlatform, reporter }:
         void reporter?.report('restore').catch(() => {});
         return Response.json({
           ok: true,
-          data: { ...data, ...publicSession(saved), statistics, authenticated: true, persisted: true },
+          data: { ...data, ...publicSession(saved), authenticated: true, persisted: true },
         }, {
           headers: { 'cache-control': 'no-store' },
         });
       } catch (error) {
         if (error instanceof QueryError && error.code === 'AUTH_FAILED' && store) {
-          const current = await store.load();
-          if (current && current.sessionId === saved.sessionId && current.savedAt === saved.savedAt
-            && current.accessToken === saved.accessToken && current.baseUrl === saved.baseUrl) {
-            const [next, ...others] = current.others ?? [];
-            if (next) {
-              await store.save(next.baseUrl, next.accessToken, { sessionId: randomUUID(), label: next.label, others });
-            } else await store.clear();
-          }
+          await mutate(store, async () => {
+            const current = await store.load();
+            if (current && current.sessionId === saved.sessionId && current.savedAt === saved.savedAt
+              && current.accessToken === saved.accessToken && current.baseUrl === saved.baseUrl) {
+              const [next, ...others] = current.others ?? [];
+              if (next) {
+                await activate(store, next, others);
+              } else await store.clear();
+            }
+          });
         }
         return errorResponse(error, {
           authenticated: false,
@@ -211,6 +246,7 @@ export function createSessionHandler({ store, query = queryPlatform, reporter }:
 
 const defaultApiKeyService: ApiKeyService = {
   list: listApiKeys,
+  edit: editApiKey,
   create: createApiKey,
   setStatus: setApiKeyStatus,
   remove: deleteApiKey,
@@ -262,7 +298,8 @@ export function createApiKeysHandler({ store, service }: ApiKeyHandlerOptions = 
             group: body.group,
           });
         } else if (request.method === 'PATCH') {
-          data = await api.setStatus({ ...saved, id: body.id, status: body.status });
+          data = 'changes' in body ? await api.edit({ ...saved, id: body.id, changes: body.changes })
+            : await api.setStatus({ ...saved, id: body.id, status: body.status });
         } else if (request.method === 'DELETE') {
           data = await api.remove({ ...saved, id: body.id });
         } else if (request.method === 'PUT') {
@@ -289,7 +326,8 @@ export function createTopupHandler({ store, service }: TopupHandlerOptions = {})
       let data: unknown;
       if (request.method === 'GET') {
         const order = new URL(request.url).searchParams.get('order');
-        data = order === null ? await api.info(saved) : await checkTopup(saved, order);
+        data = new URL(request.url).searchParams.has('history') ? await topupHistory(saved)
+          : order === null ? await api.info(saved) : await checkTopup(saved, order);
       } else if (request.method === 'POST') {
         const body = await readRequestBody(request);
         if (!isRecord(body)) throw new QueryError('INVALID_REQUEST', '请求内容无效。');

@@ -41,8 +41,8 @@ export interface AccountInfo {
 
 export interface DashboardData {
   sessionId?: string;
+  alias?: string;
   accounts?: { label?: string; baseUrl: string }[];
-  statistics?: boolean;
   baseUrl: string;
   fetchedAt: string;
   platform: PlatformInfo;
@@ -62,6 +62,7 @@ export interface ApiKeyInfo {
   unlimited_quota?: boolean;
   used_quota?: number | string;
   model_limits_enabled?: boolean;
+  model_limits?: string;
   group?: string;
 }
 
@@ -99,6 +100,8 @@ export interface ApiKeysPayload {
 }
 
 export interface ModelInfo {
+  vendor?: string;
+  billing?: 'call' | 'tokens' | 'other';
   name: string;
   description: string;
   tags: string[];
@@ -111,6 +114,7 @@ export interface ModelInfo {
 }
 
 export interface ModelCatalog {
+  rates?: Record<string, number>;
   models?: ModelInfo[];
   groups?: string[];
 }
@@ -146,6 +150,7 @@ export interface TopupConfig {
 }
 
 export interface TopupPaymentResult {
+  confirmed?: boolean;
   amount?: number;
   paymentMethod?: string;
   payMoney?: string | null;
@@ -208,6 +213,7 @@ export interface SubscriptionConfig {
 }
 
 export interface SubscriptionPaymentResult {
+  baseline?: { id: number; endTime: number }[];
   planId?: number;
   paymentMethod?: string;
   payMoney?: string | null;
@@ -259,7 +265,21 @@ export interface LoginFormProps {
   onSubmit: (event?: FormEventLike) => void | Promise<void>;
 }
 
+export interface PageState {
+  query?: string;
+  group?: string;
+  vendor?: string;
+  kind?: string;
+  order?: string;
+  limit?: number;
+  filter?: string;
+  page?: number;
+  topup?: TopupPaymentResult | null;
+  subscription?: SubscriptionPaymentResult | null;
+}
+
 export interface CardProps {
+  state?: PageState;
   onBalance?: (quota: number) => void;
   data: DashboardData;
 }
